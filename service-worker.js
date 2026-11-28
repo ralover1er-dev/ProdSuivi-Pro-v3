@@ -1,9 +1,11 @@
-const CACHE_NAME = 'prodSuivi-pro-v5';
+const CACHE_NAME = 'prodSuivi-pro-v7';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
   './style.css',
   './manifest.json',
+  './assets/icons/icon.png',
+  './assets/icons/adaptive-icon.png',
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
   './assets/js/lucide.min.js',
@@ -16,7 +18,7 @@ self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      console.log('[Service Worker] Mise en cache locale des ressources hors-ligne v5');
+      console.log('[Service Worker] Mise en cache locale des ressources hors-ligne v7');
       return cache.addAll(ASSETS_TO_CACHE);
     })
   );

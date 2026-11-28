@@ -1,12 +1,12 @@
 {
-  "name": "ProdSuivi PRO V3 - Agro-Logistique Alimentaire",
+  "name": "ProdSuivi PRO",
   "short_name": "ProdSuivi PRO",
-  "description": "ProdSuivi PRO V3 - Suivi de conteneurs, tonnage, traçabilité et rapports PDF 100% Hors-Ligne",
+  "description": "ProdSuivi PRO - Suivi de conteneurs, tonnage, traçabilité et rapports PDF 100% Hors-Ligne",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#052e16",
-  "theme_color": "#166534",
+  "background_color": "#14502E",
+  "theme_color": "#14502E",
   "orientation": "portrait-primary",
   "icons": [
     {
@@ -20,6 +20,18 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
+    },
+    {
+      "src": "./assets/icons/icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icons/adaptive-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

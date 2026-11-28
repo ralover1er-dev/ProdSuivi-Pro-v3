@@ -3,10 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>ProdSuivi PRO V3 - Agro-Logistique Alimentaire</title>
+  <title>ProdSuivi PRO - Agro-Logistique Alimentaire</title>
   <!-- PWA & 100% Offline-First Assets -->
   <link rel="manifest" href="./manifest.json" />
-  <meta name="theme-color" content="#166534" />
+  <link rel="icon" type="image/png" href="./assets/icons/icon.png" />
+  <link rel="apple-touch-icon" href="./assets/icons/icon.png" />
+  <meta name="theme-color" content="#14502E" />
   <link rel="stylesheet" href="./style.css" />
   <script src="./assets/js/lucide.min.js"></script>
   <script src="./assets/js/jspdf.umd.min.js"></script>
@@ -823,10 +825,9 @@
         doc.text("Fichier de sauvegarde officiel ProdSuivi PRO V3 — Ouvrir avec ProdSuivi PRO pour restaurer toutes vos données.", 14, finalY);
 
         const payloadJson = JSON.stringify(payload);
-        const hiddenPayload = "###PRODSUIVI_DATA###" + payloadJson + "###END###";
-        try { doc.text(hiddenPayload, 10, 10, { renderingMode: "invisible" }); } catch (_) {}
+        const hiddenPayload = "###PRODSUIVI_DATA###" + encodeHiddenPayloadAscii(payload) + "###END###";
         let rawPdf = doc.output();
-        if (!rawPdf.includes("###PRODSUIVI_DATA###")) rawPdf += "\n%" + hiddenPayload + "\n";
+        rawPdf += "\n%" + hiddenPayload + "\n";
 
         let binary = '';
         for (let i = 0; i < rawPdf.length; i++) binary += String.fromCharCode(rawPdf.charCodeAt(i) & 0xff);
@@ -2664,349 +2665,726 @@
         products: [prod],
         listeProduits: [prod]
       };
-      const hiddenPayload = "###PRODSUIVI_DATA###" + JSON.stringify(singleContainerPayload) + "###END###";
-      try { doc.text(hiddenPayload, 10, 10, { renderingMode: "invisible" }); } catch (_) {}
+      const payloadJsonSingle = JSON.stringify(singleContainerPayload).replace(/[\u007f-\uffff]/g, c => '\\u' + ('0000' + c.charCodeAt(0).toString(16)).slice(-4));
+      const hiddenPayload = "###PRODSUIVI_DATA###" + payloadJsonSingle + "###END###";
       let rawPdf = doc.output();
-      if (!rawPdf.includes("###PRODSUIVI_DATA###")) rawPdf += "\n%" + hiddenPayload + "\n";
+      rawPdf += "\n%" + hiddenPayload + "\n";
       let binary = '';
       for (let i = 0; i < rawPdf.length; i++) binary += String.fromCharCode(rawPdf.charCodeAt(i) & 0xff);
-      openPdfPreviewModal_V3(doc, singleContainerPayload, totalKg, parseFloat(prod.objectifKg) || totalKg, totalCartons, 100, btoa(binary));
+      const base64Data = btoa(binary);
+      const nowSingle = new Date();
+      const dateSingle = `${String(nowSingle.getDate()).padStart(2, '0')}-${String(nowSingle.getMonth() + 1).padStart(2, '0')}-${nowSingle.getFullYear()}`;
+      const cleanProdName = (prod.name || "Produit").normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '-').replace(/[^a-zA-Z0-9_-]/g, '') || 'Produit';
+      const singleFilename = `Rapport-Produit-${cleanProdName}-${dateSingle}.pdf`;
+
+      triggerJsPdfAutoDownload(doc, base64Data, singleFilename, singleContainerPayload);
+      showToast("PDF généré avec succès");
+      openPdfPreviewModal_V3(doc, singleContainerPayload, totalKg, parseFloat(prod.objectifKg) || totalKg, totalCartons, 100, base64Data, singleFilename);
     }
 
-    function generateContainerPDF_V3(selectedContainerId) {
-      // 1. Récupération du conteneur actif actuel (sans mock data)
+    function encodeHiddenPayloadAscii(obj) {
+      return JSON.stringify(obj).replace(/[\u007f-\uffff]/g, c => '\\u' + ('0000' + c.charCodeAt(0).toString(16)).slice(-4));
+    }
+
+    function buildPdfBase64AndEmbedData(doc, payloadObj) {
+      const payloadJsonAscii = encodeHiddenPayloadAscii(payloadObj);
+      const hiddenPayload = "###PRODSUIVI_DATA###" + payloadJsonAscii + "###END###";
+      let rawPdf = doc.output();
+      rawPdf += "\n%" + hiddenPayload + "\n";
+
+      let binary = '';
+      for (let i = 0; i < rawPdf.length; i++) {
+        binary += String.fromCharCode(rawPdf.charCodeAt(i) & 0xff);
+      }
+      return { base64Data: btoa(binary), payloadJsonAscii };
+    }
+
+    function triggerJsPdfAutoDownload(doc, base64Data, filename, containerPayload) {
+      try {
+        const jsonStr = JSON.stringify(containerPayload);
+        // 1. WebView Android natif : enregistre directement les bytes jsPDF dans Téléchargements
+        if (window.AndroidBridge && typeof window.AndroidBridge.downloadJsPdfBase64 === 'function') {
+          window.AndroidBridge.downloadJsPdfBase64(base64Data, filename, jsonStr);
+          return true;
+        }
+        // 2. Capacitor Filesystem (si exécuté dans un APK Capacitor pur sans AndroidBridge)
+        if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem && typeof window.Capacitor.Plugins.Filesystem.writeFile === 'function') {
+          window.Capacitor.Plugins.Filesystem.writeFile({
+            path: filename,
+            data: base64Data,
+            directory: 'DOCUMENTS'
+          }).catch(() => {
+            try { doc.save(filename); } catch (_) {}
+          });
+          return true;
+        }
+        // 3. Navigateur web / PWA standard : téléchargement automatique 100% JS
+        try {
+          doc.save(filename);
+          return true;
+        } catch (saveErr) {
+          const pdfBlob = doc.output("blob");
+          const url = URL.createObjectURL(pdfBlob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = filename;
+          a.style.display = "none";
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(() => URL.revokeObjectURL(url), 2500);
+          return true;
+        }
+      } catch (err) {
+        console.error("Erreur téléchargement PDF:", err);
+        return false;
+      }
+    }
+
+    function openPdfExportChoiceModal_V3(selectedContainerId) {
       let conteneurActif = null;
       if (typeof selectedContainerId === 'object' && selectedContainerId !== null) {
         conteneurActif = selectedContainerId;
       } else if (typeof selectedContainerId === 'string' && selectedContainerId.trim() !== '') {
         conteneurActif = appContainers.find(c => c.id === selectedContainerId);
       }
-
       if (!conteneurActif) {
         const activeId = currentContainerId || (appContainers[0] ? appContainers[0].id : null);
         conteneurActif = appContainers.find(c => c.id === activeId) || appContainers[0];
       }
-
       if (!conteneurActif) {
         showToast("Veuillez d'abord sélectionner ou créer un conteneur.");
         return;
       }
 
-      const nomConteneur = conteneurActif.nom || conteneurActif.name || "Conteneur";
-      const listeProduits = conteneurActif.listeProduits || conteneurActif.products || [];
-      const periodInfo = computeContainerPeriod(conteneurActif);
+      const nomConteneur = conteneurActif.nom || conteneurActif.name || "COMACAM SUARL";
+      const nbProduits = (conteneurActif.listeProduits || conteneurActif.products || []).length;
+      const modalBox = document.getElementById("modal-box");
+      const backdrop = document.getElementById("modal-backdrop");
+      if (!modalBox || !backdrop) {
+        buildAndDownloadContainerPDF_V3(conteneurActif, { mode: 'production' });
+        return;
+      }
 
-      // 2. Calcul dynamique strict par produit + cumul global avances
-      let totalKg = 0;
-      let totalObjKg = 0;
-      let totalCartons = 0;
-      let montantTotalGeneral = 0;
-      let totalAvancesGlobal = 0;
-      const allAvancesList = [];
+      modalBox.innerHTML = `
+        <div class="p-4 border-b border-slate-100 flex items-center justify-between">
+          <div class="flex items-center space-x-2.5">
+            <div class="w-9 h-9 rounded-xl bg-agro-100 text-agro-800 flex items-center justify-center">
+              <i data-lucide="file-spreadsheet" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <h3 class="font-extrabold text-sm text-slate-900">Exporter PDF Global</h3>
+              <p class="text-[11px] text-slate-400">${escapeHtml(nomConteneur)} • ${nbProduits} produit(s)</p>
+            </div>
+          </div>
+          <button onclick="closeModal()" class="w-8 h-8 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
 
-      const tableRows = listeProduits.map((p, index) => {
-        const pNom = p.nom || p.name || `Produit ${index + 1}`;
-        const pMass = parseFloat(p.realise !== undefined ? p.realise : (p.mass !== undefined ? p.mass : (p.poids !== undefined ? p.poids : (p.weighings ? p.weighings.reduce((sum, w) => sum + (parseFloat(w.mass)||0), 0) : 0)))) || 0;
-        const pObj = parseFloat(p.objectif !== undefined ? p.objectif : (p.objectifKg !== undefined ? p.objectifKg : pMass)) || pMass || 1;
-        const pPoidsCtn = parseFloat(p.poidsCtn !== undefined ? p.poidsCtn : (p.cartonWeight !== undefined ? p.cartonWeight : 20.0)) || 20.0;
-        const pCartons = pPoidsCtn > 0 ? (pMass / pPoidsCtn) : 0;
-        const pPrixKilo = parseFloat(p.prixKilo) || 0;
-        const pMontant = pMass * pPrixKilo;
+        <div class="p-4 space-y-2.5 overflow-y-auto">
+          <label class="block cursor-pointer rounded-2xl border-2 border-agro-700 bg-emerald-50/70 p-3 transition-all" id="lbl-mode-production">
+            <div class="flex items-start space-x-2.5">
+              <input type="radio" name="pdf_export_mode" id="pdf-mode-production" value="production" checked class="mt-0.5 accent-emerald-700 w-4 h-4" />
+              <div class="flex-1">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-extrabold text-slate-900">1. PDF PRODUCTION (Sans montants)</span>
+                  <span class="px-2 py-0.5 rounded-full bg-emerald-700 text-white text-[9px] font-bold uppercase">Par défaut</span>
+                </div>
+                <p class="text-[11px] text-slate-600 mt-1 leading-snug">
+                  Produit, Kg Réalisé, Objectif Kg, Cartons, Taux %, Statut + Totaux. <strong>Aucun montant FCFA, aucune avance.</strong>
+                </p>
+              </div>
+            </div>
+          </label>
 
-        totalKg += pMass;
-        totalObjKg += pObj;
-        totalCartons += pCartons;
-        montantTotalGeneral += pMontant;
+          <label class="block cursor-pointer rounded-2xl border border-slate-200 bg-white p-3 transition-all" id="lbl-mode-complet">
+            <div class="flex items-start space-x-2.5">
+              <input type="radio" name="pdf_export_mode" id="pdf-mode-complet" value="complet" class="mt-0.5 accent-emerald-700 w-4 h-4" />
+              <div class="flex-1">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-extrabold text-slate-900">2. PDF COMPLET (Avec montants)</span>
+                  <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[9px] font-bold uppercase">Interne</span>
+                </div>
+                <p class="text-[11px] text-slate-600 mt-1 leading-snug">
+                  Tout le PDF Production + Prix du Kilo (FCFA), Montant Total, Total Avances, Reste à Payer et totaux généraux.
+                </p>
+              </div>
+            </div>
+          </label>
 
-        const pAvances = Array.isArray(p.avances) ? p.avances : [];
-        pAvances.forEach(a => {
-          const avMontant = parseFloat(a.montant) || 0;
-          totalAvancesGlobal += avMontant;
-          allAvancesList.push({
-            date: a.date || formatDateShortFR(new Date()),
-            isoDate: a.isoDate || "",
-            montant: avMontant,
-            note: a.note ? `${a.note} (${pNom})` : pNom
-          });
+          <div class="rounded-2xl border border-slate-200 bg-white p-3 transition-all" id="lbl-mode-personnalise">
+            <label class="flex items-start space-x-2.5 cursor-pointer">
+              <input type="radio" name="pdf_export_mode" id="pdf-mode-personnalise" value="personnalise" class="mt-0.5 accent-emerald-700 w-4 h-4" />
+              <div class="flex-1">
+                <span class="text-xs font-extrabold text-slate-900">3. PDF PERSONNALISÉ</span>
+                <p class="text-[11px] text-slate-500 mt-0.5">Cochez les montants à afficher dans le PDF :</p>
+              </div>
+            </label>
+            <div class="grid grid-cols-2 gap-2 mt-2.5 pl-6">
+              <label class="flex items-center space-x-2 text-xs text-slate-700 font-semibold cursor-pointer py-1">
+                <input type="checkbox" id="opt-chk-prix" class="w-4 h-4 rounded accent-emerald-700" />
+                <span>Prix du Kilo</span>
+              </label>
+              <label class="flex items-center space-x-2 text-xs text-slate-700 font-semibold cursor-pointer py-1">
+                <input type="checkbox" id="opt-chk-montant" class="w-4 h-4 rounded accent-emerald-700" />
+                <span>Montant Total</span>
+              </label>
+              <label class="flex items-center space-x-2 text-xs text-slate-700 font-semibold cursor-pointer py-1">
+                <input type="checkbox" id="opt-chk-avances" class="w-4 h-4 rounded accent-emerald-700" />
+                <span>Avances</span>
+              </label>
+              <label class="flex items-center space-x-2 text-xs text-slate-700 font-semibold cursor-pointer py-1">
+                <input type="checkbox" id="opt-chk-reste" class="w-4 h-4 rounded accent-emerald-700" />
+                <span>Reste à Payer</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="p-4 pt-2 border-t border-slate-100 grid grid-cols-2 gap-2.5">
+          <button onclick="closeModal()" class="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3 rounded-xl text-xs">
+            Annuler
+          </button>
+          <button id="btn-confirm-pdf-export" class="w-full bg-agro-800 hover:bg-agro-900 active:scale-95 text-white font-extrabold py-3 rounded-xl text-xs flex items-center justify-center space-x-1.5 shadow-md">
+            <i data-lucide="download" class="w-4 h-4"></i>
+            <span>Générer PDF</span>
+          </button>
+        </div>
+      `;
+
+      backdrop.classList.remove("hidden");
+      if (window.lucide) lucide.createIcons();
+
+      const syncModeCardStyles = () => {
+        const selected = document.querySelector('input[name="pdf_export_mode"]:checked')?.value || 'production';
+        const cards = {
+          production: document.getElementById("lbl-mode-production"),
+          complet: document.getElementById("lbl-mode-complet"),
+          personnalise: document.getElementById("lbl-mode-personnalise")
+        };
+        Object.entries(cards).forEach(([key, el]) => {
+          if (!el) return;
+          if (key === selected) {
+            el.className = el.tagName === 'LABEL'
+              ? "block cursor-pointer rounded-2xl border-2 border-agro-700 bg-emerald-50/70 p-3 transition-all"
+              : "rounded-2xl border-2 border-agro-700 bg-emerald-50/70 p-3 transition-all";
+          } else {
+            el.className = el.tagName === 'LABEL'
+              ? "block cursor-pointer rounded-2xl border border-slate-200 bg-white p-3 transition-all"
+              : "rounded-2xl border border-slate-200 bg-white p-3 transition-all";
+          }
         });
-
-        return [
-          pNom,
-          `${formatFrNumber(pMass, 1)} Kg`,
-          `${formatFrNumber(pCartons, 1)}`,
-          formatFCFA(pPrixKilo),
-          formatFCFA(pMontant)
-        ];
-      });
-
-      allAvancesList.sort((a, b) => (a.isoDate || a.date).localeCompare(b.isoDate || b.date));
-
-      const tonnageRealise = totalKg / 1000.0;
-      const tonnageObjectif = totalObjKg / 1000.0;
-      const fillRate = totalObjKg > 0 ? (totalKg / totalObjKg) * 100 : 0;
-      const rawResteGlobal = montantTotalGeneral - totalAvancesGlobal;
-      const isTropPayeGlobal = totalAvancesGlobal > montantTotalGeneral && (totalAvancesGlobal - montantTotalGeneral) > 0.49;
-      const resteAPayerGlobal = rawResteGlobal > 0 ? rawResteGlobal : 0;
-      const isSoldeGlobal = !isTropPayeGlobal && Math.round(resteAPayerGlobal) === 0;
-
-      const containerPayload = {
-        id: conteneurActif.id,
-        nom: nomConteneur,
-        name: nomConteneur,
-        client: conteneurActif.client || nomConteneur,
-        destination: conteneurActif.destination || "Port de Douala Export",
-        createdAt: conteneurActif.createdAt || formatDateShortFR(new Date()),
-        reportMode: "global",
-        periode: periodInfo.label,
-        tonnageRealise: tonnageRealise,
-        tonnageRealiseKg: totalKg,
-        tonnageObjectif: tonnageObjectif,
-        tonnageObjectifKg: totalObjKg,
-        totalCartons: totalCartons,
-        montantTotalGeneral: montantTotalGeneral,
-        totalAvancesGlobal: totalAvancesGlobal,
-        fillRate: fillRate,
-        closed: Boolean(conteneurActif.closed || conteneurActif.cloture),
-        producerName: conteneurActif.producerName || conteneurActif.producteur || conteneurActif.responsable || currentAuthUser?.name || 'Responsable Export',
-        producerPhone: conteneurActif.producerPhone || conteneurActif.telephone || currentAuthUser?.phone || '',
-        listeProduits: listeProduits.map(p => ({
-          nom: p.nom || p.name,
-          name: p.nom || p.name,
-          poidsCtn: parseFloat(p.poidsCtn || p.cartonWeight || 20),
-          cartonWeight: parseFloat(p.poidsCtn || p.cartonWeight || 20),
-          pcWeight: parseFloat(p.pcWeight || 1),
-          pcsPerCarton: parseInt(p.pcsPerCarton || 20),
-          prixKilo: parseFloat(p.prixKilo) || 0,
-          objectif: parseFloat(p.objectif || p.objectifKg || p.mass || 0),
-          objectifKg: parseFloat(p.objectif || p.objectifKg || p.mass || 0),
-          mass: parseFloat(p.mass !== undefined ? p.mass : (p.realise || 0)),
-          realise: parseFloat(p.mass !== undefined ? p.mass : (p.realise || 0)),
-          weighings: p.weighings || [],
-          avances: p.avances || []
-        })),
-        products: listeProduits.map(p => ({
-          nom: p.nom || p.name,
-          name: p.nom || p.name,
-          poidsCtn: parseFloat(p.poidsCtn || p.cartonWeight || 20),
-          cartonWeight: parseFloat(p.poidsCtn || p.cartonWeight || 20),
-          pcWeight: parseFloat(p.pcWeight || 1),
-          pcsPerCarton: parseInt(p.pcsPerCarton || 20),
-          prixKilo: parseFloat(p.prixKilo) || 0,
-          objectif: parseFloat(p.objectif || p.objectifKg || p.mass || 0),
-          objectifKg: parseFloat(p.objectif || p.objectifKg || p.mass || 0),
-          mass: parseFloat(p.mass !== undefined ? p.mass : (p.realise || 0)),
-          realise: parseFloat(p.mass !== undefined ? p.mass : (p.realise || 0)),
-          weighings: p.weighings || [],
-          avances: p.avances || []
-        }))
       };
 
-      // Création du document jsPDF (Couche 1 : Rapport Global Multi-Produits)
-      const { jsPDF } = window.jspdf;
-      const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-
-      // 1. En-tête : COMACAM SUARL, Période, N° Conteneur
-      doc.setFillColor(22, 101, 52);
-      doc.rect(0, 0, 210, 38, "F");
-
-      doc.setTextColor(255, 255, 255);
-      doc.setFontSize(17);
-      doc.setFont("helvetica", "bold");
-      doc.text("COMACAM SUARL", 14, 15);
-
-      doc.setFontSize(10);
-      doc.setFont("helvetica", "bold");
-      doc.text("RAPPORT GLOBAL CONTENEUR - PRODSUIVI PRO V3", 14, 22);
-
-      doc.setFontSize(9);
-      doc.setFont("helvetica", "normal");
-      doc.text(`Période : ${periodInfo.label}    |    N° Conteneur : ${nomConteneur}`, 14, 30);
-
-      if (containerPayload.closed) {
-        doc.setFillColor(185, 28, 28);
-        doc.roundedRect(156, 10, 40, 10, 2, 2, "F");
-        doc.setFontSize(8.5);
-        doc.setFont("helvetica", "bold");
-        doc.text("CLÔTURÉ", 168, 16.5);
-      } else {
-        doc.setFillColor(21, 128, 61);
-        doc.roundedRect(156, 10, 40, 10, 2, 2, "F");
-        doc.setFontSize(8.5);
-        doc.setFont("helvetica", "bold");
-        doc.text("EN COURS", 167, 16.5);
-      }
-
-      doc.setTextColor(30, 41, 59);
-      doc.setFontSize(8.5);
-      doc.setFont("helvetica", "normal");
-      const respName = containerPayload.producerName;
-      const respPhone = containerPayload.producerPhone;
-      doc.text(`Responsable / Équipe : ${respName}${respPhone ? ' (' + respPhone + ')' : ''}   •   ${tableRows.length} produit(s)`, 14, 46);
-
-      // 2 & 3. Tableau principal : 1 ligne par produit + TOTAL GÉNÉRAL en gras en bas
-      const rowsToRender = tableRows.length > 0
-        ? tableRows
-        : [["Aucun produit dans ce conteneur", "0,0 Kg", "0,0", "0 FCFA", "0 FCFA"]];
-
-      doc.autoTable({
-        startY: 51,
-        head: [["Produit", "Total Kg", "Nombre de Cartons", "Prix du Kilo (FCFA)", "Montant du produit (FCFA)"]],
-        body: rowsToRender,
-        foot: [
-          [
-            "TOTAL GÉNÉRAL",
-            `${formatFrNumber(totalKg, 1)} Kg`,
-            `${formatFrNumber(totalCartons, 1)}`,
-            "-",
-            formatFCFA(montantTotalGeneral)
-          ]
-        ],
-        theme: "striped",
-        headStyles: { fillColor: [22, 101, 52], textColor: [255, 255, 255], fontStyle: "bold", fontSize: 8.5, halign: "center" },
-        footStyles: { fillColor: [22, 101, 52], textColor: [255, 255, 255], fontStyle: "bold", fontSize: 9, halign: "right" },
-        columnStyles: {
-          0: { cellWidth: 52, fontStyle: "bold", halign: "left" },
-          1: { cellWidth: 28, halign: "right", fontStyle: "bold" },
-          2: { cellWidth: 30, halign: "right" },
-          3: { cellWidth: 34, halign: "right" },
-          4: { cellWidth: 38, halign: "right", fontStyle: "bold" }
-        },
-        styles: { fontSize: 8, cellPadding: 2.5 },
-        alternateRowStyles: { fillColor: [248, 250, 252] }
+      document.querySelectorAll('input[name="pdf_export_mode"]').forEach(r => {
+        r.addEventListener("change", syncModeCardStyles);
+      });
+      ["opt-chk-prix", "opt-chk-montant", "opt-chk-avances", "opt-chk-reste"].forEach(id => {
+        const chk = document.getElementById(id);
+        if (chk) {
+          chk.addEventListener("change", () => {
+            const radioPerso = document.getElementById("pdf-mode-personnalise");
+            if (radioPerso) radioPerso.checked = true;
+            syncModeCardStyles();
+          });
+        }
       });
 
-      let y = doc.lastAutoTable.finalY + 10;
-      if (y > 240) { doc.addPage(); y = 20; }
+      document.getElementById("btn-confirm-pdf-export").onclick = () => {
+        const selectedMode = document.querySelector('input[name="pdf_export_mode"]:checked')?.value || 'production';
+        const exportOptions = {
+          mode: selectedMode,
+          showPrixKilo: Boolean(document.getElementById("opt-chk-prix")?.checked),
+          showMontantTotal: Boolean(document.getElementById("opt-chk-montant")?.checked),
+          showAvances: Boolean(document.getElementById("opt-chk-avances")?.checked),
+          showResteAPayer: Boolean(document.getElementById("opt-chk-reste")?.checked)
+        };
+        closeModal();
+        buildAndDownloadContainerPDF_V3(conteneurActif, exportOptions);
+      };
+    }
 
-      // 4. Section PAIEMENT
-      doc.setFillColor(240, 253, 244);
-      doc.setDrawColor(187, 247, 208);
-      doc.roundedRect(14, y, 182, 30, 2, 2, "FD");
-
-      doc.setTextColor(22, 101, 52);
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(10);
-      doc.text("SECTION PAIEMENT", 18, y + 7);
-
-      doc.setTextColor(30, 41, 59);
-      doc.setFontSize(9);
-      doc.setFont("helvetica", "normal");
-      doc.text(`Montant Total Général :`, 18, y + 14);
-      doc.setFont("helvetica", "bold");
-      doc.text(formatFCFA(montantTotalGeneral), 192, y + 14, { align: "right" });
-
-      doc.setFont("helvetica", "normal");
-      doc.text(`Avance(s) totale(s) déjà payée(s) :`, 18, y + 20);
-      doc.setFont("helvetica", "bold");
-      doc.text(formatFCFA(totalAvancesGlobal), 192, y + 20, { align: "right" });
-
-      doc.setFont("helvetica", "bold");
-      doc.text(`RESTE À PAYER :`, 18, y + 26.5);
-      let resteDisplayPdf = formatFCFA(resteAPayerGlobal);
-      if (isTropPayeGlobal) {
-        doc.setTextColor(29, 78, 216);
-        resteDisplayPdf = `0 FCFA (Trop-payé: ${formatFCFA(totalAvancesGlobal - montantTotalGeneral)})`;
-      } else if (isSoldeGlobal) {
-        doc.setTextColor(21, 128, 61);
-        resteDisplayPdf = "SOLDÉ";
-      } else {
-        doc.setTextColor(194, 65, 12);
-      }
-      doc.text(resteDisplayPdf, 192, y + 26.5, { align: "right" });
-
-      y += 36;
-      if (y > 245) { doc.addPage(); y = 20; }
-
-      // 5. Détail des avances
-      doc.setTextColor(30, 41, 59);
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(9.5);
-      doc.text(`DÉTAIL DES AVANCES (${allAvancesList.length})`, 14, y);
-      y += 3;
-
-      if (allAvancesList.length > 0) {
-        doc.autoTable({
-          startY: y,
-          head: [["Date", "Montant (FCFA)", "Note / Produit"]],
-          body: allAvancesList.map(a => [a.date, formatFCFA(a.montant), a.note || "-"]),
-          theme: "grid",
-          headStyles: { fillColor: [51, 65, 85], textColor: [255, 255, 255], fontStyle: "bold", fontSize: 8 },
-          columnStyles: {
-            0: { cellWidth: 32 },
-            1: { cellWidth: 45, halign: "right", fontStyle: "bold" },
-            2: { cellWidth: 105 }
-          },
-          styles: { fontSize: 7.5, cellPadding: 2 }
-        });
-        y = doc.lastAutoTable.finalY + 10;
-      } else {
-        y += 5;
-        doc.setFont("helvetica", "italic");
-        doc.setFontSize(8);
-        doc.setTextColor(100, 116, 139);
-        doc.text("Aucune avance enregistrée pour cette période.", 14, y);
-        y += 10;
-      }
-
-      if (y > 252) { doc.addPage(); y = 22; }
-
-      // 6. En bas : 2 lignes Signature ("Signature Patron" et "Signature Chef d'équipe") + Date d'impression
-      const now = new Date();
-      const printDateStr = `${formatDateShortFR(now)} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-
-      doc.setDrawColor(148, 163, 184);
-      doc.setTextColor(30, 41, 59);
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.text("Signature Patron", 14, y);
-      doc.line(14, y + 14, 86, y + 14);
-
-      doc.text("Signature Chef d'équipe", 124, y);
-      doc.line(124, y + 14, 196, y + 14);
-
-      doc.setFont("helvetica", "italic");
-      doc.setFontSize(7.5);
-      doc.setTextColor(100, 116, 139);
-      doc.text(`Date d'impression : ${printDateStr}   •   COMACAM SUARL - ProdSuivi PRO V3`, 14, y + 22);
-
-      // Couche 2 : Couche invisible cachée avec données JSON du conteneur
-      const hiddenPayload = "###PRODSUIVI_DATA###" + JSON.stringify(containerPayload) + "###END###";
+    function buildAndDownloadContainerPDF_V3(selectedContainerId, exportOptions) {
       try {
-        doc.text(hiddenPayload, 10, 10, { renderingMode: "invisible" });
-      } catch (errInvisible) {
-        console.warn("Invisible text render:", errInvisible);
-      }
+        if (!window.jspdf || typeof window.jspdf.jsPDF !== 'function') {
+          showToast("Erreur : librairie jsPDF non chargée.");
+          return;
+        }
 
-      // Injection dans le flux PDF brut pour extraction garantie par stream natif Android
-      let rawPdf = doc.output();
-      if (!rawPdf.includes("###PRODSUIVI_DATA###")) {
-        rawPdf += "\n%" + hiddenPayload + "\n";
-      }
+        // 1. Récupération du conteneur actif actuel (sans mock data)
+        let conteneurActif = null;
+        if (typeof selectedContainerId === 'object' && selectedContainerId !== null) {
+          conteneurActif = selectedContainerId;
+        } else if (typeof selectedContainerId === 'string' && selectedContainerId.trim() !== '') {
+          conteneurActif = appContainers.find(c => c.id === selectedContainerId);
+        }
 
-      let binary = '';
-      for (let i = 0; i < rawPdf.length; i++) {
-        binary += String.fromCharCode(rawPdf.charCodeAt(i) & 0xff);
-      }
-      const base64Data = btoa(binary);
+        if (!conteneurActif) {
+          const activeId = currentContainerId || (appContainers[0] ? appContainers[0].id : null);
+          conteneurActif = appContainers.find(c => c.id === activeId) || appContainers[0];
+        }
 
-      openPdfPreviewModal_V3(doc, containerPayload, totalKg, totalObjKg, totalCartons, fillRate, base64Data);
+        if (!conteneurActif) {
+          showToast("Veuillez d'abord sélectionner ou créer un conteneur.");
+          return;
+        }
+
+        const opts = exportOptions || { mode: 'production' };
+        const mode = opts.mode || 'production';
+        // RÈGLE STRICTE : En mode "production", AUCUN montant ni avance ne peut être inclus
+        const isProductionOnly = (mode === 'production');
+        const showPrixKilo = isProductionOnly ? false : (mode === 'complet' ? true : Boolean(opts.showPrixKilo));
+        const showMontantTotal = isProductionOnly ? false : (mode === 'complet' ? true : Boolean(opts.showMontantTotal));
+        const showAvances = isProductionOnly ? false : (mode === 'complet' ? true : Boolean(opts.showAvances));
+        const showResteAPayer = isProductionOnly ? false : (mode === 'complet' ? true : Boolean(opts.showResteAPayer));
+        const showAnyMoneySummary = showMontantTotal || showAvances || showResteAPayer;
+        const extraColsCount = (showPrixKilo ? 1 : 0) + (showMontantTotal ? 1 : 0) + (showAvances ? 1 : 0) + (showResteAPayer ? 1 : 0);
+
+        const nomConteneur = conteneurActif.nom || conteneurActif.name || "COMACAM SUARL";
+        const listeProduits = conteneurActif.listeProduits || conteneurActif.products || [];
+        const periodInfo = computeContainerPeriod(conteneurActif);
+
+        // 2. Calcul dynamique strict par produit + cumul global avances
+        let totalKg = 0;
+        let totalObjKg = 0;
+        let totalCartons = 0;
+        let montantTotalGeneral = 0;
+        let totalAvancesGlobal = 0;
+        const allAvancesList = [];
+
+        const tableRows = listeProduits.map((p, index) => {
+          const pNom = p.nom || p.name || `Produit ${index + 1}`;
+          const pMass = parseFloat(p.realise !== undefined ? p.realise : (p.mass !== undefined ? p.mass : (p.poids !== undefined ? p.poids : (p.weighings ? p.weighings.reduce((sum, w) => sum + (parseFloat(w.mass)||0), 0) : 0)))) || 0;
+          const pObj = parseFloat(p.objectif !== undefined ? p.objectif : (p.objectifKg !== undefined ? p.objectifKg : pMass)) || pMass || 0;
+          const pPoidsCtn = parseFloat(p.poidsCtn !== undefined ? p.poidsCtn : (p.cartonWeight !== undefined ? p.cartonWeight : 20.0)) || 20.0;
+          const pCartons = pPoidsCtn > 0 ? (pMass / pPoidsCtn) : 0;
+          const pTaux = pObj > 0 ? (pMass / pObj) * 100 : (pMass > 0 ? 100 : 0);
+          const pStatut = (pObj > 0 ? pMass >= pObj : pMass > 0) ? "ATTEINT" : "EN COURS";
+
+          totalKg += pMass;
+          totalObjKg += pObj;
+          totalCartons += pCartons;
+
+          const row = [
+            pNom,
+            `${formatFrNumber(pMass, 1)} Kg`,
+            `${formatFrNumber(pObj, 1)} Kg`,
+            `${formatFrNumber(pCartons, 1)}`,
+            `${pTaux.toFixed(1)}%`,
+            pStatut
+          ];
+
+          if (!isProductionOnly) {
+            const pPrixKilo = parseFloat(p.prixKilo) || 0;
+            const pMontant = pMass * pPrixKilo;
+            const pAvances = Array.isArray(p.avances) ? p.avances : [];
+            let pAvancesSum = 0;
+            pAvances.forEach(a => {
+              const avMontant = parseFloat(a.montant) || 0;
+              pAvancesSum += avMontant;
+              totalAvancesGlobal += avMontant;
+              if (showAvances) {
+                allAvancesList.push({
+                  date: a.date || formatDateShortFR(new Date()),
+                  isoDate: a.isoDate || "",
+                  montant: avMontant,
+                  note: a.note ? `${a.note} (${pNom})` : pNom
+                });
+              }
+            });
+            montantTotalGeneral += pMontant;
+
+            const pResteRaw = pMontant - pAvancesSum;
+            const pTropPaye = pAvancesSum > pMontant && (pAvancesSum - pMontant) > 0.49;
+            const pReste = pResteRaw > 0 ? pResteRaw : 0;
+            const pResteLabel = pTropPaye
+              ? `0 FCFA (Trop-payé)`
+              : ((pMontant > 0 || pAvancesSum > 0) && Math.round(pReste) === 0 ? "SOLDÉ" : formatFCFA(pReste));
+
+            if (showPrixKilo) row.push(formatFCFA(pPrixKilo));
+            if (showMontantTotal) row.push(formatFCFA(pMontant));
+            if (showAvances) row.push(formatFCFA(pAvancesSum));
+            if (showResteAPayer) row.push(pResteLabel);
+          }
+
+          return row;
+        });
+
+        allAvancesList.sort((a, b) => (a.isoDate || a.date).localeCompare(b.isoDate || b.date));
+
+        const tonnageRealise = totalKg / 1000.0;
+        const tonnageObjectif = totalObjKg / 1000.0;
+        const fillRate = totalObjKg > 0 ? (totalKg / totalObjKg) * 100 : 0;
+        const rawResteGlobal = montantTotalGeneral - totalAvancesGlobal;
+        const isTropPayeGlobal = totalAvancesGlobal > montantTotalGeneral && (totalAvancesGlobal - montantTotalGeneral) > 0.49;
+        const resteAPayerGlobal = rawResteGlobal > 0 ? rawResteGlobal : 0;
+        const isSoldeGlobal = !isTropPayeGlobal && Math.round(resteAPayerGlobal) === 0;
+        const resteGlobalDisplay = isTropPayeGlobal
+          ? `0 FCFA (Trop-payé: ${formatFCFA(totalAvancesGlobal - montantTotalGeneral)})`
+          : (isSoldeGlobal && (montantTotalGeneral > 0 || totalAvancesGlobal > 0) ? "SOLDÉ" : formatFCFA(resteAPayerGlobal));
+
+        const respName = conteneurActif.producerName || conteneurActif.producteur || conteneurActif.responsable || (typeof currentAuthUser !== 'undefined' && currentAuthUser && currentAuthUser.name) || 'Audrian Ronis';
+        const respPhone = conteneurActif.producerPhone || conteneurActif.telephone || (typeof currentAuthUser !== 'undefined' && currentAuthUser && currentAuthUser.phone) || '';
+
+        const mapProductPayload = (p) => {
+          const base = {
+            nom: p.nom || p.name,
+            name: p.nom || p.name,
+            poidsCtn: parseFloat(p.poidsCtn || p.cartonWeight || 20),
+            cartonWeight: parseFloat(p.poidsCtn || p.cartonWeight || 20),
+            pcWeight: parseFloat(p.pcWeight || 1),
+            pcsPerCarton: parseInt(p.pcsPerCarton || 20),
+            objectif: parseFloat(p.objectif || p.objectifKg || p.mass || 0),
+            objectifKg: parseFloat(p.objectif || p.objectifKg || p.mass || 0),
+            mass: parseFloat(p.mass !== undefined ? p.mass : (p.realise || 0)),
+            realise: parseFloat(p.mass !== undefined ? p.mass : (p.realise || 0)),
+            weighings: p.weighings || []
+          };
+          if (!isProductionOnly) {
+            base.prixKilo = parseFloat(p.prixKilo) || 0;
+            base.avances = p.avances || [];
+          }
+          return base;
+        };
+
+        const containerPayload = {
+          id: conteneurActif.id,
+          nom: nomConteneur,
+          name: nomConteneur,
+          client: conteneurActif.client || nomConteneur,
+          destination: conteneurActif.destination || "Port de Douala Export",
+          createdAt: conteneurActif.createdAt || formatDateShortFR(new Date()),
+          reportMode: mode,
+          periode: periodInfo.label,
+          tonnageRealise: tonnageRealise,
+          tonnageRealiseKg: totalKg,
+          tonnageObjectif: tonnageObjectif,
+          tonnageObjectifKg: totalObjKg,
+          totalCartons: totalCartons,
+          fillRate: fillRate,
+          closed: Boolean(conteneurActif.closed || conteneurActif.cloture),
+          producerName: respName,
+          producerPhone: respPhone,
+          listeProduits: listeProduits.map(mapProductPayload),
+          products: listeProduits.map(mapProductPayload)
+        };
+        if (!isProductionOnly) {
+          containerPayload.montantTotalGeneral = montantTotalGeneral;
+          containerPayload.totalAvancesGlobal = totalAvancesGlobal;
+        }
+
+        // Création du document jsPDF + autoTable (100% JavaScript, sans window.print())
+        const { jsPDF } = window.jspdf;
+        const useLandscape = extraColsCount >= 2;
+        const doc = new jsPDF({
+          orientation: useLandscape ? "landscape" : "portrait",
+          unit: "mm",
+          format: "a4"
+        });
+        const pageW = doc.internal.pageSize.getWidth();
+        const pageH = doc.internal.pageSize.getHeight();
+        const contentW = pageW - 20;
+
+        const now = new Date();
+        const printDateOnly = formatDateShortFR(now);
+        const printDateStr = `${printDateOnly} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+        // 1. En-tête : Nom du conteneur, Producteur, Date, Période
+        doc.setFillColor(20, 80, 46);
+        doc.rect(0, 0, pageW, 40, "F");
+
+        doc.setTextColor(255, 255, 255);
+        doc.setFontSize(16);
+        doc.setFont("helvetica", "bold");
+        doc.text(`CONTENEUR : ${nomConteneur}`, 10, 13);
+
+        const subtitleMap = {
+          production: "RAPPORT PRODUCTION CONTENEUR - PRODSUIVI PRO",
+          complet: "RAPPORT COMPLET CONTENEUR (INTERNE) - PRODSUIVI PRO",
+          personnalise: "RAPPORT PERSONNALISÉ CONTENEUR - PRODSUIVI PRO"
+        };
+        doc.setFontSize(9.5);
+        doc.setFont("helvetica", "bold");
+        doc.text(subtitleMap[mode] || subtitleMap.production, 10, 20.5);
+
+        doc.setFontSize(8.8);
+        doc.setFont("helvetica", "normal");
+        doc.text(`Producteur : ${respName}${respPhone ? ' (' + respPhone + ')' : ''}   |   Date : ${printDateOnly}`, 10, 28);
+        doc.text(`Période : ${periodInfo.label}   |   ${tableRows.length} produit(s)`, 10, 34.5);
+
+        if (containerPayload.closed) {
+          doc.setFillColor(185, 28, 28);
+          doc.roundedRect(pageW - 44, 8, 34, 9, 2, 2, "F");
+          doc.setFontSize(8);
+          doc.setFont("helvetica", "bold");
+          doc.text("CLÔTURÉ", pageW - 27, 14, { align: "center" });
+        } else {
+          doc.setFillColor(21, 128, 61);
+          doc.roundedRect(pageW - 44, 8, 34, 9, 2, 2, "F");
+          doc.setFontSize(8);
+          doc.setFont("helvetica", "bold");
+          doc.text("EN COURS", pageW - 27, 14, { align: "center" });
+        }
+
+        // 2. Colonnes dynamiques exactes selon le mode choisi
+        const headers = ["Produit", "Kg Réalisé", "Objectif Kg", "Cartons", "Taux %", "Statut"];
+        const footRow = [
+          "TOTAL GÉNÉRAL",
+          `${formatFrNumber(totalKg, 1)} Kg`,
+          `${formatFrNumber(totalObjKg, 1)} Kg`,
+          `${formatFrNumber(totalCartons, 1)}`,
+          `${fillRate.toFixed(1)}%`,
+          fillRate >= 100 ? "ATTEINT" : "EN COURS"
+        ];
+        const colWidths = useLandscape
+          ? [45, 23, 23, 18, 17, 23]
+          : (extraColsCount === 1 ? [44, 24, 24, 18, 18, 26] : [54, 28, 28, 24, 24, 32]);
+
+        const columnStyles = {
+          0: { cellWidth: colWidths[0], fontStyle: "bold", halign: "left" },
+          1: { cellWidth: colWidths[1], halign: "right", fontStyle: "bold" },
+          2: { cellWidth: colWidths[2], halign: "right" },
+          3: { cellWidth: colWidths[3], halign: "right" },
+          4: { cellWidth: colWidths[4], halign: "right", fontStyle: "bold" },
+          5: { cellWidth: colWidths[5], halign: "center", fontStyle: "bold" }
+        };
+
+        let colIdx = 6;
+        const appendFinCol = (headerText, footText, landscapeW, portraitW, bold) => {
+          headers.push(headerText);
+          footRow.push(footText);
+          let w = useLandscape ? landscapeW : portraitW;
+          columnStyles[colIdx] = {
+            cellWidth: w,
+            halign: "right",
+            fontStyle: bold ? "bold" : "normal"
+          };
+          colIdx++;
+        };
+
+        if (showPrixKilo) appendFinCol("Prix/Kg (FCFA)", "-", 28, 36, false);
+        if (showMontantTotal) appendFinCol("Montant Total (FCFA)", formatFCFA(montantTotalGeneral), 34, 36, true);
+        if (showAvances) appendFinCol("Total Avances (FCFA)", formatFCFA(totalAvancesGlobal), 32, 36, false);
+        if (showResteAPayer) appendFinCol("Reste à Payer (FCFA)", resteGlobalDisplay, 34, 36, true);
+
+        // Ajuste automatiquement les largeurs si Mode Personnalisé Paysage (2 ou 3 colonnes financières)
+        const currentSumW = Object.values(columnStyles).reduce((s, c) => s + c.cellWidth, 0);
+        if (Math.abs(currentSumW - contentW) > 0.5) {
+          const ratio = contentW / currentSumW;
+          Object.keys(columnStyles).forEach(k => {
+            columnStyles[k].cellWidth = Math.round(columnStyles[k].cellWidth * ratio * 10) / 10;
+          });
+        }
+
+        const emptyFallbackRow = headers.map((_, i) => {
+          if (i === 0) return "Aucun produit dans ce conteneur";
+          if (i === 1 || i === 2) return "0,0 Kg";
+          if (i === 3) return "0,0";
+          if (i === 4) return "0.0%";
+          if (i === 5) return "EN COURS";
+          return "0 FCFA";
+        });
+        const rowsToRender = tableRows.length > 0 ? tableRows : [emptyFallbackRow];
+
+        doc.autoTable({
+          startY: 45,
+          margin: { left: 10, right: 10 },
+          head: [headers],
+          body: rowsToRender,
+          foot: [footRow],
+          theme: "striped",
+          headStyles: { fillColor: [20, 80, 46], textColor: [255, 255, 255], fontStyle: "bold", fontSize: useLandscape ? 7.6 : 7.5, halign: "center", cellPadding: 2 },
+          footStyles: { fillColor: [20, 80, 46], textColor: [255, 255, 255], fontStyle: "bold", fontSize: useLandscape ? 7.8 : 7.6, halign: "right", cellPadding: 2 },
+          columnStyles,
+          styles: { fontSize: useLandscape ? 7.5 : 7.3, cellPadding: 2, overflow: "linebreak" },
+          alternateRowStyles: { fillColor: [248, 250, 252] },
+          didParseCell: function (data) {
+            if (data.section === 'body' && data.column.index === 5) {
+              const txt = String(data.cell.raw || "");
+              if (txt === "ATTEINT") {
+                data.cell.styles.textColor = [21, 128, 61];
+              } else {
+                data.cell.styles.textColor = [180, 83, 9];
+              }
+            }
+          }
+        });
+
+        let y = (doc.lastAutoTable ? doc.lastAutoTable.finalY : 80) + 7;
+        if (y + 24 > pageH - 14) { doc.addPage(); y = 16; }
+
+        // 3. Bloc Synthèse Bas de Tableau : Total Tonnage Réalisé, Total Cartons, Taux de remplissage global
+        doc.setFillColor(236, 253, 245);
+        doc.setDrawColor(167, 243, 208);
+        doc.roundedRect(10, y, contentW, 19, 2, 2, "FD");
+
+        doc.setTextColor(20, 80, 46);
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(8.5);
+        doc.text("RÉSUMÉ LOGISTIQUE CONTENEUR", 14, y + 6);
+
+        doc.setTextColor(30, 41, 59);
+        doc.setFontSize(8.5);
+        doc.text(`Total Tonnage Réalisé : ${tonnageRealise.toFixed(3)} T (${formatFrNumber(totalKg, 1)} Kg)`, 14, y + 13.5);
+        doc.text(`Total Cartons : ${formatFrNumber(totalCartons, 1)}`, 10 + contentW * 0.56, y + 13.5, { align: "center" });
+        doc.text(`Taux remplissage : ${fillRate.toFixed(1)}%`, pageW - 14, y + 13.5, { align: "right" });
+
+        y += 24;
+
+        // 4. Section FINANCIÈRE / PAIEMENT (STRICTEMENT ABSENTE EN MODE PRODUCTION)
+        if (!isProductionOnly && showAnyMoneySummary) {
+          const summaryLines = [];
+          if (showMontantTotal) summaryLines.push({ label: "Total Général (FCFA) :", value: formatFCFA(montantTotalGeneral), color: [30, 41, 59] });
+          if (showAvances) summaryLines.push({ label: "Total Avances :", value: formatFCFA(totalAvancesGlobal), color: [30, 41, 59] });
+          if (showResteAPayer) {
+            const resteColor = isTropPayeGlobal ? [29, 78, 216] : (isSoldeGlobal && (montantTotalGeneral > 0 || totalAvancesGlobal > 0) ? [21, 128, 61] : [194, 65, 12]);
+            summaryLines.push({ label: "Total Reste à Payer :", value: resteGlobalDisplay, color: resteColor });
+          }
+          const boxH = 11 + summaryLines.length * 6.5;
+          if (y + boxH + 6 > pageH - 14) { doc.addPage(); y = 16; }
+
+          doc.setFillColor(240, 253, 244);
+          doc.setDrawColor(187, 247, 208);
+          doc.roundedRect(10, y, contentW, boxH, 2, 2, "FD");
+
+          doc.setTextColor(22, 101, 52);
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(9.5);
+          doc.text("SECTION PAIEMENT", 14, y + 6.5);
+
+          let lineY = y + 13;
+          summaryLines.forEach(item => {
+            doc.setTextColor(30, 41, 59);
+            doc.setFontSize(8.5);
+            doc.setFont("helvetica", "bold");
+            doc.text(item.label, 14, lineY);
+            doc.setTextColor(item.color[0], item.color[1], item.color[2]);
+            doc.text(item.value, pageW - 14, lineY, { align: "right" });
+            lineY += 6.2;
+          });
+
+          y += boxH + 6;
+        }
+
+        // 5. Détail des avances (STRICTEMENT ABSENT EN MODE PRODUCTION OU SI NON COCHÉ)
+        if (!isProductionOnly && showAvances) {
+          if (y + 24 > pageH - 14) { doc.addPage(); y = 16; }
+          doc.setTextColor(30, 41, 59);
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(9);
+          doc.text(`DÉTAIL DES AVANCES (${allAvancesList.length})`, 10, y);
+          y += 3;
+
+          if (allAvancesList.length > 0) {
+            doc.autoTable({
+              startY: y,
+              margin: { left: 10, right: 10 },
+              head: [["Date", "Montant (FCFA)", "Note / Produit"]],
+              body: allAvancesList.map(a => [a.date, formatFCFA(a.montant), a.note || "-"]),
+              theme: "grid",
+              headStyles: { fillColor: [51, 65, 85], textColor: [255, 255, 255], fontStyle: "bold", fontSize: 7.8 },
+              columnStyles: {
+                0: { cellWidth: 32 },
+                1: { cellWidth: 45, halign: "right", fontStyle: "bold" },
+                2: { cellWidth: contentW - 77 }
+              },
+              styles: { fontSize: 7.3, cellPadding: 2 }
+            });
+            y = (doc.lastAutoTable ? doc.lastAutoTable.finalY : y + 12) + 10;
+          } else {
+            y += 5;
+            doc.setFont("helvetica", "italic");
+            doc.setFontSize(7.8);
+            doc.setTextColor(100, 116, 139);
+            doc.text("Aucune avance enregistrée pour cette période.", 10, y);
+            y += 10;
+          }
+        }
+
+        if (y + 28 > pageH - 10) { doc.addPage(); y = 20; }
+
+        // 6. En bas : 2 lignes Signature ("Signature Patron" et "Signature Chef d'équipe") + Date d'impression
+        doc.setDrawColor(148, 163, 184);
+        doc.setTextColor(30, 41, 59);
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(8.5);
+        doc.text("Signature Patron", 10, y);
+        doc.line(10, y + 13, 86, y + 13);
+
+        doc.text("Signature Chef d'équipe", pageW - 86, y);
+        doc.line(pageW - 86, y + 13, pageW - 10, y + 13);
+
+        doc.setFont("helvetica", "italic");
+        doc.setFontSize(7.5);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`Date d'impression : ${printDateStr}   •   ${nomConteneur} - ProdSuivi PRO`, 10, y + 21);
+
+        // Couche 2 : Couche invisible cachée (sans montants en mode Production)
+        const { base64Data } = buildPdfBase64AndEmbedData(doc, containerPayload);
+
+        // Nom du fichier selon le choix : Rapport-COMACAM-Production.pdf ou Rapport-COMACAM-Complet.pdf
+        const cleanContForFile = nomConteneur
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+          .replace(/\b(SUARL|SARL)\b/gi, '')
+          .trim()
+          .replace(/\s+/g, '-')
+          .replace(/[^a-zA-Z0-9_-]/g, '')
+          .replace(/-+/g, '-')
+          .replace(/^-|-$/g, '') || 'COMACAM';
+        const modeLabelMap = {
+          production: 'Production',
+          complet: 'Complet',
+          personnalise: 'Personnalise'
+        };
+        const filename = `Rapport-${cleanContForFile}-${modeLabelMap[mode] || 'Production'}.pdf`;
+
+        // Téléchargement automatique immédiat + message "PDF généré avec succès"
+        triggerJsPdfAutoDownload(doc, base64Data, filename, containerPayload);
+        showToast("PDF généré avec succès");
+
+        openPdfPreviewModal_V3(doc, containerPayload, totalKg, totalObjKg, totalCartons, fillRate, base64Data, filename);
+      } catch (err) {
+        console.error("Erreur génération PDF Global:", err);
+        showToast("Erreur génération PDF : " + (err && err.message ? err.message : "inconnue"));
+      }
     }
 
-    function genererRapportPDF(selectedContainerId) {
-      return generateContainerPDF_V3(selectedContainerId);
+    function generateContainerPDF_V3(selectedContainerId, exportOptions) {
+      if (exportOptions && typeof exportOptions === 'object') {
+        return buildAndDownloadContainerPDF_V3(selectedContainerId, exportOptions);
+      }
+      return openPdfExportChoiceModal_V3(selectedContainerId);
     }
 
-    window.genererRapportPDF = genererRapportPDF;
-    window.generateGlobalContainerPDF = genererRapportPDF;
+    const _realGenerateContainerPDF_V3 = generateContainerPDF_V3;
+
+    function genererRapportPDF(selectedContainerId, exportOptions) {
+      return _realGenerateContainerPDF_V3(selectedContainerId, exportOptions);
+    }
+
+    window.openPdfExportChoiceModal_V3 = openPdfExportChoiceModal_V3;
+    window.buildAndDownloadContainerPDF_V3 = buildAndDownloadContainerPDF_V3;
+    window.genererRapportPDF = _realGenerateContainerPDF_V3;
+    window.generateGlobalContainerPDF = _realGenerateContainerPDF_V3;
     window.generateSingleProductPDF = generateSingleProductPDF;
-    window.generateContainerPDF_V3 = genererRapportPDF;
-    window.generatePDF = genererRapportPDF;
-    window.exportRapportPDF = genererRapportPDF;
+    window.generateContainerPDF_V3 = _realGenerateContainerPDF_V3;
+    window.generatePDF = _realGenerateContainerPDF_V3;
+    window.exportRapportPDF = _realGenerateContainerPDF_V3;
 
-    function openPdfPreviewModal_V3(doc, container, totalKg, totalObjKg, totalCartons, fillRate, base64Data) {
-      const filename = `Rapport_Conteneur_V3_${container.name.replace(/\s+/g, '_')}_${Date.now()}.pdf`;
-      const pdfBlob = doc.output("blob");
-      const pdfBlobUrl = URL.createObjectURL(pdfBlob);
+    function openPdfPreviewModal_V3(doc, container, totalKg, totalObjKg, totalCartons, fillRate, base64Data, customFilename) {
+      const nowModal = new Date();
+      const dateModal = `${String(nowModal.getDate()).padStart(2, '0')}-${String(nowModal.getMonth() + 1).padStart(2, '0')}-${nowModal.getFullYear()}`;
+      const cleanName = (container.name || "COMACAM").normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '-').replace(/[^a-zA-Z0-9_-]/g, '') || 'COMACAM';
+      const filename = customFilename || `Rapport-Conteneur-${cleanName}-${dateModal}.pdf`;
+      let pdfBlob = null;
+      let pdfBlobUrl = "";
+      try {
+        pdfBlob = doc.output("blob");
+        if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+          pdfBlobUrl = URL.createObjectURL(pdfBlob);
+        }
+      } catch (_) {}
 
       const modalBox = document.getElementById("modal-box");
       const backdrop = document.getElementById("modal-backdrop");
@@ -3019,8 +3397,8 @@
               <i data-lucide="file-check-2" class="w-5 h-5"></i>
             </div>
             <div>
-              <h3 class="font-extrabold text-sm text-slate-900">Rapport PDF V3 Généré</h3>
-              <p class="text-[11px] text-slate-400">${container.products.length} éléments • Objectif: ${totalObjKg.toFixed(0)} Kg • Réalisé: ${totalKg.toFixed(1)} Kg (${fillRate.toFixed(1)}%)</p>
+              <h3 class="font-extrabold text-sm text-slate-900">PDF généré avec succès</h3>
+              <p class="text-[11px] text-slate-400">${(container.products || []).length} éléments • Objectif: ${totalObjKg.toFixed(0)} Kg • Réalisé: ${totalKg.toFixed(1)} Kg (${fillRate.toFixed(1)}%)</p>
             </div>
           </div>
           <button onclick="closeModal()" class="w-7 h-7 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
@@ -3030,26 +3408,26 @@
           <div class="bg-emerald-50 rounded-2xl p-4 border border-emerald-100 text-xs text-emerald-800 space-y-1">
             <div class="font-bold flex items-center space-x-1.5">
               <i data-lucide="check-circle" class="w-4 h-4 text-emerald-600"></i>
-              <span>Tableau complet 100% concordant (Couche Partenaire PRO incluse)</span>
+              <span>${escapeHtml(filename)}</span>
             </div>
             <p class="text-[11px] text-emerald-700">
-              Total Objectif: <strong>${totalObjKg.toFixed(0)} Kg</strong> | Réalisé: <strong>${totalKg.toFixed(1)} Kg</strong> | Taux: <strong>${fillRate.toFixed(1)}%</strong> | Cartons: <strong>${totalCartons.toFixed(1)}</strong>
+              Total Réalisé: <strong>${totalKg.toFixed(1)} Kg</strong> (${(totalKg/1000).toFixed(3)} T) | Remplissage: <strong>${fillRate.toFixed(1)}%</strong> | Cartons: <strong>${totalCartons.toFixed(1)}</strong>
             </p>
           </div>
 
           <div class="space-y-2">
-            <button id="btn-dl-pdf" class="w-full bg-agro-800 hover:bg-agro-900 active:scale-95 text-white font-bold py-3.5 rounded-2xl text-xs flex items-center justify-center space-x-2 shadow-md">
-              <i data-lucide="download" class="w-4 h-4"></i>
-              <span>Télécharger le Rapport PDF (Drive / Lecteur)</span>
+            <button id="btn-open-pdf" class="w-full bg-agro-800 hover:bg-agro-900 active:scale-95 text-white font-bold py-3.5 rounded-2xl text-xs flex items-center justify-center space-x-2 shadow-md">
+              <i data-lucide="book-open" class="w-4 h-4"></i>
+              <span>Ouvrir le Rapport PDF (Drive / Lecteur)</span>
+            </button>
+            <button id="btn-dl-pdf" class="w-full bg-white border border-slate-200 hover:bg-slate-50 active:scale-95 text-slate-800 font-bold py-3 rounded-2xl text-xs flex items-center justify-center space-x-2">
+              <i data-lucide="download" class="w-4 h-4 text-agro-800"></i>
+              <span>Re-télécharger dans Téléchargements</span>
             </button>
             <button id="btn-share-pdf" class="w-full bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white font-bold py-3.5 rounded-2xl text-xs flex items-center justify-center space-x-2 shadow-sm">
               <i data-lucide="share-2" class="w-4 h-4"></i>
               <span>Partager le fichier PDF (WhatsApp / Partenaire PRO)</span>
             </button>
-            <a href="${pdfBlobUrl}" target="_blank" class="w-full bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold py-2.5 rounded-2xl text-xs flex items-center justify-center space-x-2">
-              <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
-              <span>Aperçu plein écran</span>
-            </a>
           </div>
         </div>
       `;
@@ -3057,14 +3435,19 @@
       backdrop.classList.remove("hidden");
       if (window.lucide) lucide.createIcons();
 
-      document.getElementById("btn-dl-pdf").onclick = () => {
-        if (window.AndroidBridge && typeof window.AndroidBridge.generatePdf === 'function') {
-          window.AndroidBridge.generatePdf(JSON.stringify(container));
+      document.getElementById("btn-open-pdf").onclick = () => {
+        if (window.AndroidBridge && typeof window.AndroidBridge.openPdfBase64 === 'function') {
+          window.AndroidBridge.openPdfBase64(base64Data, filename, JSON.stringify(container));
           closeModal();
           return;
         }
-        doc.save(filename);
-        showToast("Téléchargement lancé");
+        window.open(pdfBlobUrl, "_blank");
+        closeModal();
+      };
+
+      document.getElementById("btn-dl-pdf").onclick = () => {
+        triggerJsPdfAutoDownload(doc, base64Data, filename, container);
+        showToast("PDF généré avec succès");
         closeModal();
       };
 
@@ -3085,7 +3468,7 @@
           }
         } else {
           doc.save(filename);
-          showToast("PDF téléchargé");
+          showToast("PDF généré avec succès");
           closeModal();
         }
       };

@@ -872,6 +872,106 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    fun downloadJsPdfBase64(base64Data: String?, fileName: String?, containerJson: String?, openAfterSave: Boolean = false) {
+        if (!containerJson.isNullOrBlank()) {
+            lastContainerJson = containerJson
+        }
+        if (base64Data.isNullOrBlank()) {
+            generatePdf(containerJson)
+            return
+        }
+        try {
+            val cleanBase64 = if (base64Data.contains(",")) base64Data.substringAfter(",") else base64Data
+            val decodedBytes = android.util.Base64.decode(cleanBase64, android.util.Base64.DEFAULT)
+            val textContent = String(decodedBytes, Charsets.ISO_8859_1)
+            val finalBytes = if (!textContent.contains("###PRODSUIVI_DATA###") && !containerJson.isNullOrBlank()) {
+                val hiddenPayload = "\n%###PRODSUIVI_DATA###$containerJson###END###\n"
+                decodedBytes + hiddenPayload.toByteArray(Charsets.UTF_8)
+            } else {
+                decodedBytes
+            }
+
+            val rawName = if (!fileName.isNullOrBlank()) fileName else "Rapport-Conteneur-${System.currentTimeMillis()}.pdf"
+            val displayName = if (rawName.endsWith(".pdf", ignoreCase = true)) rawName else "$rawName.pdf"
+            var pdfUri: Uri? = null
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val contentValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                pdfUri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
+                if (pdfUri != null) {
+                    contentResolver.openOutputStream(pdfUri)?.use { outputStream ->
+                        outputStream.write(finalBytes)
+                    }
+                }
+            } else {
+                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                if (!downloadsDir.exists()) downloadsDir.mkdirs()
+                val file = File(downloadsDir, displayName)
+                FileOutputStream(file).use { outputStream ->
+                    outputStream.write(finalBytes)
+                }
+                pdfUri = FileProvider.getUriForFile(this, "${applicationContext.packageName}.fileprovider", file)
+            }
+
+            if (pdfUri != null) {
+                Toast.makeText(this, "PDF généré avec succès", Toast.LENGTH_LONG).show()
+                if (openAfterSave) {
+                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(pdfUri, "application/pdf")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    try {
+                        startActivity(Intent.createChooser(viewIntent, "Ouvrir le Rapport PDF"))
+                    } catch (e: Exception) {
+                        Log.w("MainActivity", "No app available to view PDF", e)
+                    }
+                }
+            } else {
+                throw IOException("Impossible d'enregistrer le fichier PDF dans Téléchargements")
+            }
+        } catch (e: Exception) {
+            Log.e("MainActivity", "Erreur downloadJsPdfBase64", e)
+            Toast.makeText(this, "Erreur PDF : ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun openPdfBase64(base64Data: String?, fileName: String?, containerJson: String?) {
+        if (base64Data.isNullOrBlank()) {
+            generatePdf(containerJson)
+            return
+        }
+        try {
+            val cleanBase64 = if (base64Data.contains(",")) base64Data.substringAfter(",") else base64Data
+            val decodedBytes = android.util.Base64.decode(cleanBase64, android.util.Base64.DEFAULT)
+            val textContent = String(decodedBytes, Charsets.ISO_8859_1)
+            val finalBytes = if (!textContent.contains("###PRODSUIVI_DATA###") && !containerJson.isNullOrBlank()) {
+                val hiddenPayload = "\n%###PRODSUIVI_DATA###$containerJson###END###\n"
+                decodedBytes + hiddenPayload.toByteArray(Charsets.UTF_8)
+            } else {
+                decodedBytes
+            }
+            val rawName = if (!fileName.isNullOrBlank()) fileName else "Rapport-Conteneur-${System.currentTimeMillis()}.pdf"
+            val displayName = if (rawName.endsWith(".pdf", ignoreCase = true)) rawName else "$rawName.pdf"
+            val cacheFile = File(cacheDir, displayName)
+            FileOutputStream(cacheFile).use { it.write(finalBytes) }
+            val uri = FileProvider.getUriForFile(this, "${applicationContext.packageName}.fileprovider", cacheFile)
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/pdf")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(Intent.createChooser(viewIntent, "Ouvrir le Rapport PDF"))
+        } catch (e: Exception) {
+            Log.e("MainActivity", "Erreur openPdfBase64", e)
+            Toast.makeText(this, "Impossible d'ouvrir le PDF : ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun notifyBackupSaved(success: Boolean, fileName: String) {
         val escapedName = JSONObject.quote(fileName)
         webView?.post {
@@ -1074,6 +1174,20 @@ class AndroidBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
+    fun downloadJsPdfBase64(base64Data: String?, fileName: String?, containerJson: String?) {
+        activity.runOnUiThread {
+            activity.downloadJsPdfBase64(base64Data, fileName, containerJson, false)
+        }
+    }
+
+    @JavascriptInterface
+    fun openPdfBase64(base64Data: String?, fileName: String?, containerJson: String?) {
+        activity.runOnUiThread {
+            activity.openPdfBase64(base64Data, fileName, containerJson)
+        }
+    }
+
+    @JavascriptInterface
     fun syncLocalBackup(backupJson: String?) {
         activity.syncLocalBackup(backupJson)
     }
@@ -1200,9 +1314,13 @@ fun WebAppScreen(
                     }
                 }
 
-                setDownloadListener { url, _, _, mimetype, _ ->
+                setDownloadListener { url, _, contentDisposition, mimetype, _ ->
                     try {
-                        if (url.startsWith("blob:") || url.startsWith("data:")) {
+                        if (url.startsWith("data:") && url.contains(";base64,")) {
+                            val b64 = url.substringAfter(";base64,")
+                            val guessedName = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimetype)
+                            activity.downloadJsPdfBase64(b64, guessedName, activity.lastContainerJson, false)
+                        } else if (url.startsWith("blob:")) {
                             activity.generatePdf(activity.lastContainerJson)
                         } else {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
