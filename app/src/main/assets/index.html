@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>ProdSuivi PRO - Agro-Logistique Alimentaire</title>
+  <title>ProdSuivi PRO V4 - Agro-Logistique Alimentaire</title>
   <!-- PWA & 100% Offline-First Assets -->
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./assets/icons/icon.png" />
@@ -42,6 +42,33 @@
       width: 100%;
       box-sizing: border-box;
     }
+    .v4-team-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .v4-progress-track {
+      width: 100%;
+      height: 7px;
+      background-color: rgba(148, 163, 184, 0.28);
+      border-radius: 9999px;
+      overflow: hidden;
+    }
+    .v4-progress-fill {
+      height: 100%;
+      border-radius: 9999px;
+      transition: width 0.3s ease;
+    }
+    .v4-badge-solde {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 9999px;
+      background-color: #16a34a;
+      color: #ffffff;
+      font-size: 10px;
+      font-weight: 800;
+    }
   </style>
 </head>
 <body class="h-full text-slate-800 flex flex-col bg-slate-100 overflow-x-hidden">
@@ -58,9 +85,9 @@
             <i data-lucide="shield-check" class="w-8 h-8 text-[#166534]"></i>
           </div>
           
-          <!-- Titre exact : ProdSuivi PRO V3 - Licence Officielle -->
+          <!-- Titre exact : ProdSuivi PRO V4 - Licence Officielle -->
           <h2 id="activation-title" class="text-lg font-black text-slate-900 mb-1 leading-snug">
-            ProdSuivi PRO V3 - Licence Officielle
+            ProdSuivi PRO V4 - Licence Officielle
           </h2>
           
           <p id="activation-subtitle" class="text-xs text-slate-500 mb-4 leading-relaxed font-medium">
@@ -171,7 +198,7 @@
         <div>
           <div class="flex items-center space-x-1.5">
             <h1 class="font-extrabold text-base leading-tight">ProdSuivi PRO</h1>
-            <span class="px-1.5 py-0.2 bg-emerald-500 text-agro-900 text-[10px] font-black rounded-md">V3</span>
+            <span class="px-1.5 py-0.2 bg-emerald-500 text-agro-900 text-[10px] font-black rounded-md">V4</span>
           </div>
           <p class="text-[11px] text-agro-200">Agro-Logistique Alimentaire</p>
         </div>
@@ -403,7 +430,7 @@
         const subEl = document.getElementById("activation-subtitle");
         const bannerEl = document.getElementById("activation-trial-expired-banner");
         const btnTextEl = document.getElementById("btn-activate-text");
-        if (titleEl) titleEl.innerText = "ProdSuivi PRO V3 - Licence Officielle";
+        if (titleEl) titleEl.innerText = "ProdSuivi PRO V4 - Licence Officielle";
         if (subEl) subEl.innerText = "Activation obligatoire avant la première utilisation.";
         if (bannerEl) bannerEl.classList.add("hidden");
         if (btnTextEl) btnTextEl.innerText = "ACTIVER";
@@ -663,6 +690,7 @@
       (appContainers || []).forEach(c => {
         const prods = c.products || [];
         totalProducts += prods.length;
+        totalAvances += (Array.isArray(c.avances) ? c.avances.length : 0);
         prods.forEach(p => {
           totalWeighings += (p.weighings || []).length;
           totalAvances += (p.avances || []).length;
@@ -670,7 +698,7 @@
       });
 
       return {
-        app: "ProdSuivi PRO V3",
+        app: "ProdSuivi PRO V4",
         format: "prodsuivi_backup_v1",
         exportedAt: now.toISOString(),
         exportedAtDisplay: `${formatDateShortFR(now)} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
@@ -774,7 +802,7 @@
         doc.setTextColor(255, 255, 255);
         doc.setFontSize(15);
         doc.setFont("helvetica", "bold");
-        doc.text("COMACAM SUARL - SAUVEGARDE PRODSUIVI PRO V3", 14, 15);
+        doc.text("COMACAM SUARL - SAUVEGARDE PRODSUIVI PRO V4", 14, 15);
         doc.setFontSize(9);
         doc.setFont("helvetica", "normal");
         doc.text(`Date de sauvegarde : ${payload.exportedAtDisplay}   |   ${containersList.length} conteneur(s)`, 14, 25);
@@ -783,20 +811,26 @@
         containersList.forEach(c => {
           const cName = c.name || c.nom || "Conteneur";
           const prods = c.products || c.listeProduits || [];
+          const containerTeamAvSum = (Array.isArray(c.avances) ? c.avances : []).reduce((s, a) => s + (parseFloat(a.montant) || 0), 0);
           if (prods.length === 0) {
-            summaryRows.push([cName, "(Aucun produit)", "0,0 Kg", "0,0", "0 FCFA", "0 FCFA"]);
+            summaryRows.push([cName, "(Aucun produit)", "0,0 Kg", "0,0", "0 FCFA", formatFCFA(containerTeamAvSum)]);
           } else {
-            prods.forEach(p => {
+            prods.forEach((p, idx) => {
               const pName = p.name || p.nom || "Produit";
               const weighings = Array.isArray(p.weighings) ? p.weighings : [];
               const pMass = weighings.length > 0
                 ? weighings.reduce((s, w) => s + (parseFloat(w.mass) || 0), 0)
-                : (parseFloat(p.mass !== undefined ? p.mass : (p.realise || 0)) || 0);
+                : getProductMassKg(p);
               const ctnW = parseFloat(p.cartonWeight || p.poidsCtn || 20) || 20;
               const cartons = ctnW > 0 ? pMass / ctnW : 0;
               const prixKilo = parseFloat(p.prixKilo) || 0;
-              const montant = pMass * prixKilo;
-              const avSum = (Array.isArray(p.avances) ? p.avances : []).reduce((s, a) => s + (parseFloat(a.montant) || 0), 0);
+              const prixFeu = parseFloat(p.prixFeu) || 0;
+              const prixEau = parseFloat(p.prixEau) || 0;
+              const prixTable = parseFloat(p.prixTable) || 0;
+              const teamMontant = pMass * (prixFeu + prixEau + prixTable);
+              const montant = teamMontant > 0 ? teamMontant : (pMass * prixKilo);
+              const prodAvSum = (Array.isArray(p.avances) ? p.avances : []).reduce((s, a) => s + (parseFloat(a.montant) || 0), 0);
+              const avSum = prodAvSum + (idx === 0 ? containerTeamAvSum : 0);
               summaryRows.push([
                 cName,
                 pName,
@@ -822,7 +856,7 @@
         doc.setFontSize(8);
         doc.setTextColor(100, 116, 139);
         doc.setFont("helvetica", "italic");
-        doc.text("Fichier de sauvegarde officiel ProdSuivi PRO V3 — Ouvrir avec ProdSuivi PRO pour restaurer toutes vos données.", 14, finalY);
+        doc.text("Fichier de sauvegarde officiel ProdSuivi PRO V4 — Ouvrir avec ProdSuivi PRO pour restaurer toutes vos données.", 14, finalY);
 
         const payloadJson = JSON.stringify(payload);
         const hiddenPayload = "###PRODSUIVI_DATA###" + encodeHiddenPayloadAscii(payload) + "###END###";
@@ -903,6 +937,101 @@
       input.click();
     }
 
+    function getProductMassKg(p) {
+      if (!p) return 0;
+      if (p.masse !== undefined && p.masse !== null && p.masse !== '') return parseFloat(p.masse) || 0;
+      if (p.mass !== undefined && p.mass !== null && p.mass !== '') return parseFloat(p.mass) || 0;
+      if (p.realise !== undefined && p.realise !== null && p.realise !== '') return parseFloat(p.realise) || 0;
+      if (p.poids !== undefined && p.poids !== null && p.poids !== '') return parseFloat(p.poids) || 0;
+      if (Array.isArray(p.weighings)) {
+        return p.weighings.reduce((s, w) => s + (parseFloat(w.mass) || 0), 0);
+      }
+      return 0;
+    }
+
+    function normalizeTeamName(raw) {
+      const s = String(raw || '').trim().toLowerCase();
+      if (s === 'feu') return 'Feu';
+      if (s === 'eau') return 'Eau';
+      if (s === 'table') return 'Table';
+      return 'Feu';
+    }
+
+    function getContainerTeamStats(container) {
+      const products = (container && (container.products || container.listeProduits)) || [];
+      const rawAvances = (container && Array.isArray(container.avances)) ? container.avances : [];
+
+      let totalKg = 0;
+      let totalFeu = 0;
+      let totalEau = 0;
+      let totalTable = 0;
+
+      // IMPORTANT : Jamais filtrer l'array products pour les calculs de totaux
+      products.forEach(p => {
+        const m = getProductMassKg(p);
+        const pf = parseFloat(p.prixFeu) || 0;
+        const pe = parseFloat(p.prixEau) || 0;
+        const pt = parseFloat(p.prixTable) || 0;
+        totalKg += m;
+        totalFeu += m * pf;
+        totalEau += m * pe;
+        totalTable += m * pt;
+      });
+
+      let avancesFeu = 0;
+      let avancesEau = 0;
+      let avancesTable = 0;
+
+      const sortedAvances = rawAvances.map((a, idx) => ({
+        id: a.id || `tav-${idx}-${Date.now()}`,
+        equipe: normalizeTeamName(a.equipe),
+        montant: parseFloat(a.montant) || 0,
+        date: a.date || formatDateShortFR(new Date()),
+        isoDate: a.isoDate || '',
+        nom: a.nom || '',
+        note: a.note || ''
+      }));
+
+      sortedAvances.forEach(a => {
+        if (a.equipe === 'Feu') avancesFeu += a.montant;
+        else if (a.equipe === 'Eau') avancesEau += a.montant;
+        else if (a.equipe === 'Table') avancesTable += a.montant;
+      });
+
+      sortedAvances.sort((a, b) => {
+        const da = parseAnyDateToDate(a.isoDate || a.date);
+        const db = parseAnyDateToDate(b.isoDate || b.date);
+        const ta = da ? da.getTime() : 0;
+        const tb = db ? db.getTime() : 0;
+        if (ta !== tb) return ta - tb;
+        return String(a.id).localeCompare(String(b.id));
+      });
+
+      const teams = {
+        Feu: { key: 'Feu', label: 'Feu', emoji: '🔥', total: totalFeu, avances: avancesFeu, reste: totalFeu - avancesFeu },
+        Eau: { key: 'Eau', label: 'Eau', emoji: '💧', total: totalEau, avances: avancesEau, reste: totalEau - avancesEau },
+        Table: { key: 'Table', label: 'Table', emoji: '🧺', total: totalTable, avances: avancesTable, reste: totalTable - avancesTable }
+      };
+
+      return {
+        totalKg,
+        totalFeu,
+        totalEau,
+        totalTable,
+        avancesFeu,
+        avancesEau,
+        avancesTable,
+        resteFeu: teams.Feu.reste,
+        resteEau: teams.Eau.reste,
+        resteTable: teams.Table.reste,
+        totalEquipes: totalFeu + totalEau + totalTable,
+        totalAvancesEquipes: avancesFeu + avancesEau + avancesTable,
+        resteEquipes: (totalFeu + totalEau + totalTable) - (avancesFeu + avancesEau + avancesTable),
+        teams,
+        sortedAvances
+      };
+    }
+
     function normalizeImportedContainer(c, idx) {
       const rawProducts = c.products || c.listeProduits || [];
       const normalizedProducts = rawProducts.map((p, pIdx) => {
@@ -912,7 +1041,7 @@
           date: w.date || formatDateShortFR(new Date()),
           mass: parseFloat(w.mass) || 0
         })) : [];
-        const fallbackMass = parseFloat(p.mass !== undefined ? p.mass : (p.realise !== undefined ? p.realise : (p.poids || 0))) || 0;
+        const fallbackMass = getProductMassKg(p);
         const massVal = rawWeighings.length > 0
           ? rawWeighings.reduce((s, w) => s + w.mass, 0)
           : fallbackMass;
@@ -939,7 +1068,11 @@
           pcWeight: parseFloat(p.pcWeight || 1.0),
           pcsPerCarton: parseInt(p.pcsPerCarton || 20),
           prixKilo: parseFloat(p.prixKilo) || 0,
+          prixFeu: parseFloat(p.prixFeu) || 0,
+          prixEau: parseFloat(p.prixEau) || 0,
+          prixTable: parseFloat(p.prixTable) || 0,
           mass: massVal,
+          masse: massVal,
           realise: massVal,
           desc: p.desc || "",
           sealed: p.sealed !== undefined ? p.sealed : true,
@@ -947,6 +1080,15 @@
           avances: avances
         };
       });
+      const containerAvances = Array.isArray(c.avances) ? c.avances.map((a, aIdx) => ({
+        id: a.id || `tav-${Date.now()}-${idx}-${aIdx}`,
+        equipe: normalizeTeamName(a.equipe),
+        montant: parseFloat(a.montant) || 0,
+        date: a.date || formatDateShortFR(new Date()),
+        isoDate: a.isoDate || "",
+        nom: a.nom || "",
+        note: a.note || ""
+      })) : [];
       const cName = c.name || c.nom || `Conteneur ${idx + 1}`;
       return {
         id: c.id || `cnt-${Date.now()}-${idx}`,
@@ -960,7 +1102,8 @@
         producerPhone: currentAuthUser ? currentAuthUser.phone : "",
         producerName: c.producerName || c.producteur || c.responsable || (currentAuthUser ? currentAuthUser.name : "Exportateur"),
         products: normalizedProducts,
-        listeProduits: normalizedProducts
+        listeProduits: normalizedProducts,
+        avances: containerAvances
       };
     }
 
@@ -1147,6 +1290,10 @@
           if (d) dates.push(d);
         });
       });
+      (Array.isArray(container?.avances) ? container.avances : []).forEach(a => {
+        const d = parseAnyDateToDate(a.isoDate || a.date);
+        if (d) dates.push(d);
+      });
       if (dates.length === 0 && container?.createdAt) {
         const d = parseAnyDateToDate(container.createdAt);
         if (d) dates.push(d);
@@ -1170,9 +1317,9 @@
       let totalAvances = 0;
 
       container.products.forEach(p => {
-        const pMass = parseFloat(p.mass) || 0;
-        const pObj = parseFloat(p.objectifKg) || pMass || 1;
-        const pCtnW = parseFloat(p.cartonWeight) || 1;
+        const pMass = getProductMassKg(p);
+        const pObj = parseFloat(p.objectifKg !== undefined ? p.objectifKg : p.objectif) || pMass || 1;
+        const pCtnW = parseFloat(p.cartonWeight || p.poidsCtn) || 1;
         const prixKilo = parseFloat(p.prixKilo) || 0;
         totalKg += pMass;
         totalObjKg += pObj;
@@ -1181,6 +1328,9 @@
         (p.avances || []).forEach(a => {
           totalAvances += (parseFloat(a.montant) || 0);
         });
+      });
+      (Array.isArray(container.avances) ? container.avances : []).forEach(a => {
+        totalAvances += (parseFloat(a.montant) || 0);
       });
 
       const fillRate = totalObjKg > 0 ? (totalKg / totalObjKg) * 100 : 0;
@@ -1276,12 +1426,12 @@
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle="flexGrow:1, paddingBottom:150" class="keyboard-scroll-view" style="flex-grow:1; padding-bottom:150px; width:100%;">
             <div class="min-h-screen bg-gradient-to-br from-agro-900 via-agro-800 to-emerald-950 px-4 py-8 flex flex-col justify-center">
               <div class="max-w-md w-full mx-auto space-y-6 my-auto">
-                <!-- Logo & Titre ProdSuivi PRO V3 (5 taps pour accès développeur) -->
-                <div onclick="handleLogoTap()" class="text-center space-y-2 cursor-pointer select-none active:scale-[0.98] transition-transform" title="ProdSuivi PRO V3">
+                <!-- Logo & Titre ProdSuivi PRO V4 (5 taps pour accès développeur) -->
+                <div onclick="handleLogoTap()" class="text-center space-y-2 cursor-pointer select-none active:scale-[0.98] transition-transform" title="ProdSuivi PRO V4">
                   <div class="w-20 h-20 rounded-3xl bg-white/10 backdrop-blur-md text-white flex items-center justify-center mx-auto shadow-2xl border-2 border-white/20">
                     <i data-lucide="container" class="w-10 h-10 text-emerald-300"></i>
                   </div>
-                  <h2 class="text-2xl font-black text-white tracking-tight">ProdSuivi PRO <span class="text-emerald-400">V3</span></h2>
+                  <h2 class="text-2xl font-black text-white tracking-tight">ProdSuivi PRO <span class="text-emerald-400">V4</span></h2>
                   <p class="text-xs text-emerald-100/80 max-w-xs mx-auto">Plateforme de Suivi Agro-Logistique Alimentaire & Traçabilité Export Maritime</p>
                 </div>
 
@@ -1727,17 +1877,25 @@
     function renderContainerDetail(host) {
       const container = appContainers.find(c => c.id === currentContainerId);
       if (!container) { navigateTo('containers'); return; }
+      if (!Array.isArray(container.avances)) container.avances = [];
 
       const stats = getContainerStats(container);
+      const teamStats = getContainerTeamStats(container);
 
       let productsWithProg = container.products.map(p => {
-        const mass = parseFloat(p.mass) || 0;
-        const obj = parseFloat(p.objectifKg) || mass || 1;
-        const ctnW = parseFloat(p.cartonWeight) || 1;
+        const mass = getProductMassKg(p);
+        const obj = parseFloat(p.objectifKg !== undefined ? p.objectifKg : p.objectif) || mass || 1;
+        const ctnW = parseFloat(p.cartonWeight || p.poidsCtn) || 1;
         const cartons = mass / ctnW;
         const progression = obj > 0 ? (mass / obj) * 100 : 0;
         const isCompleted = mass >= obj;
-        return { ...p, mass, obj, ctnW, cartons, progression, isCompleted };
+        const prixFeu = parseFloat(p.prixFeu) || 0;
+        const prixEau = parseFloat(p.prixEau) || 0;
+        const prixTable = parseFloat(p.prixTable) || 0;
+        const montantFeu = mass * prixFeu;
+        const montantEau = mass * prixEau;
+        const montantTable = mass * prixTable;
+        return { ...p, mass, obj, ctnW, cartons, progression, isCompleted, prixFeu, prixEau, prixTable, montantFeu, montantEau, montantTable };
       });
 
       if (productSearchQuery.trim()) {
@@ -1750,6 +1908,59 @@
         if (a.isCompleted !== b.isCompleted) return a.isCompleted ? 1 : -1;
         return a.progression - b.progression;
       });
+
+      const renderTeamCardHtml = (teamKey, theme) => {
+        const t = teamStats.teams[teamKey];
+        const total = t.total;
+        const avances = t.avances;
+        const reste = t.reste;
+        const isSolde = reste <= 0;
+        const pct = total > 0 ? Math.min(100, Math.max(0, (avances / total) * 100)) : (avances > 0 ? 100 : 0);
+        const resteDisplay = reste > 0 ? formatFCFA(reste) : '0 FCFA';
+
+        return `
+          <div class="rounded-2xl p-3.5 shadow-sm space-y-2" style="background-color: ${theme.bg}; border: 1.5px solid ${theme.border};">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center space-x-2">
+                <span class="text-base">${t.emoji}</span>
+                <span class="text-xs font-extrabold" style="color: ${theme.title};">Équipe ${t.label}</span>
+              </div>
+              ${isSolde ? `<span class="v4-badge-solde">SOLDÉ ✅</span>` : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold" style="background-color: ${theme.badgeBg}; color: ${theme.badgeText};">En cours</span>`}
+            </div>
+
+            <div class="v4-team-grid text-center">
+              <div class="bg-white rounded-xl p-2 border border-slate-100">
+                <div class="text-[9px] uppercase font-bold text-slate-400">Total à Payer</div>
+                <div class="text-[11px] font-extrabold text-slate-900 mt-0.5">${formatFCFA(total)}</div>
+              </div>
+              <div class="bg-white rounded-xl p-2 border border-slate-100">
+                <div class="text-[9px] uppercase font-bold text-slate-400">Total Avances</div>
+                <div class="text-[11px] font-extrabold mt-0.5" style="color: ${theme.accent};">${formatFCFA(avances)}</div>
+              </div>
+              <div class="bg-white rounded-xl p-2 border border-slate-100">
+                <div class="text-[9px] uppercase font-bold text-slate-400">Reste à Payer</div>
+                <div class="text-[11px] font-extrabold mt-0.5" style="color: ${isSolde ? '#15803d' : '#c2410c'};">${resteDisplay}</div>
+              </div>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between text-[10px] font-bold mb-1" style="color: ${theme.title};">
+                <span>Avancement paiements</span>
+                <span>${pct.toFixed(0)}%</span>
+              </div>
+              <div class="v4-progress-track">
+                <div class="v4-progress-fill" style="width: ${pct}%; background-color: ${isSolde ? '#16a34a' : theme.accent};"></div>
+              </div>
+            </div>
+          </div>
+        `;
+      };
+
+      const teamBadgeStyles = {
+        Feu: { emoji: '🔥', bg: '#ffedd5', color: '#9a3412' },
+        Eau: { emoji: '💧', bg: '#e0f2fe', color: '#075985' },
+        Table: { emoji: '🧺', bg: '#dcfce7', color: '#166534' }
+      };
 
       host.innerHTML = `
         <KeyboardAvoidingView behavior="height" style="flex:1; width:100%;">
@@ -1804,7 +2015,7 @@
                 </div>
               </div>
 
-              <div class="px-4 space-y-3 pb-8">
+              <div class="px-4 space-y-3" style="padding-bottom: 90px;">
                 <button onclick="generateGlobalContainerPDF('${container.id}')" class="w-full text-white font-extrabold py-3 px-4 rounded-2xl shadow-md flex items-center justify-center space-x-2 transition-all" style="background-color: #15803d;">
                   <i data-lucide="printer" class="w-4 h-4"></i>
                   <span class="text-xs uppercase tracking-wide">EXPORTER PDF GLOBAL / CONTENEUR</span>
@@ -1835,6 +2046,79 @@
                 <div id="products-cards-list" class="space-y-3">
                   ${renderProductsCardsHtml(productsWithProg, container)}
                 </div>
+
+                <!-- NOUVELLE FONCTION 2 & 3 : GESTION AVANCES ÉQUIPES & PARTAGE WHATSAPP -->
+                <div id="gestion-avances-equipes" class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3 mt-4">
+                  <div class="flex items-center justify-between">
+                    <div>
+                      <h3 class="text-sm font-extrabold text-slate-900 flex items-center space-x-1.5">
+                        <i data-lucide="users" class="w-4 h-4 text-agro-800"></i>
+                        <span>Gestion Avances Équipes</span>
+                      </h3>
+                      <p class="text-[11px] text-slate-400">Feu, Eau & Table • Reste à payer en temps réel</p>
+                    </div>
+                    <button onclick="openAddTeamAvanceModal('${container.id}')" class="px-3 py-2 text-white rounded-xl text-xs font-bold flex items-center space-x-1 shadow-sm active:scale-95" style="background-color: #166534;">
+                      <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                      <span>+ Ajouter une avance</span>
+                    </button>
+                  </div>
+
+                  <!-- 3 Cartes Équipes (Feu, Eau, Table) -->
+                  <div class="space-y-2.5">
+                    ${renderTeamCardHtml('Feu', { bg: '#fff7ed', border: '#fdba74', title: '#9a3412', accent: '#ea580c', badgeBg: '#ffedd5', badgeText: '#c2410c' })}
+                    ${renderTeamCardHtml('Eau', { bg: '#f0f9ff', border: '#7dd3fc', title: '#075985', accent: '#0284c7', badgeBg: '#e0f2fe', badgeText: '#0369a1' })}
+                    ${renderTeamCardHtml('Table', { bg: '#f0fdf4', border: '#86efac', title: '#166534', accent: '#15803d', badgeBg: '#dcfce7', badgeText: '#166534' })}
+                  </div>
+
+                  <!-- 3 Boutons Partage WhatsApp par équipe -->
+                  <div class="pt-2 border-t border-slate-100 space-y-2">
+                    <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Partager le bilan par équipe sur WhatsApp</div>
+                    <div class="space-y-1.5">
+                      <button onclick="shareTeamWhatsApp('${container.id}', 'Feu')" class="w-full text-white font-bold py-2.5 px-3 rounded-xl text-xs flex items-center justify-center space-x-2 shadow-sm active:scale-95" style="background-color: #15803d;">
+                        <i data-lucide="message-circle" class="w-4 h-4"></i>
+                        <span>Partager Feu sur WhatsApp</span>
+                      </button>
+                      <button onclick="shareTeamWhatsApp('${container.id}', 'Eau')" class="w-full text-white font-bold py-2.5 px-3 rounded-xl text-xs flex items-center justify-center space-x-2 shadow-sm active:scale-95" style="background-color: #0369a1;">
+                        <i data-lucide="message-circle" class="w-4 h-4"></i>
+                        <span>Partager Eau sur WhatsApp</span>
+                      </button>
+                      <button onclick="shareTeamWhatsApp('${container.id}', 'Table')" class="w-full text-white font-bold py-2.5 px-3 rounded-xl text-xs flex items-center justify-center space-x-2 shadow-sm active:scale-95" style="background-color: #166534;">
+                        <i data-lucide="message-circle" class="w-4 h-4"></i>
+                        <span>Partager Table sur WhatsApp</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Liste des avances triée par date avec bouton supprimer -->
+                  <div class="pt-2 border-t border-slate-100 space-y-2">
+                    <div class="text-xs font-extrabold text-slate-800">Historique des avances (${teamStats.sortedAvances.length})</div>
+                    ${teamStats.sortedAvances.length === 0 ? `
+                      <div class="text-center py-3 text-xs text-slate-400 bg-slate-50 rounded-xl border border-slate-100">
+                        Aucune avance d'équipe enregistrée pour ce conteneur.
+                      </div>
+                    ` : teamStats.sortedAvances.map(av => {
+                      const st = teamBadgeStyles[av.equipe] || teamBadgeStyles.Feu;
+                      return `
+                        <div class="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl border border-slate-100">
+                          <div class="flex-1 min-w-0 pr-2">
+                            <div class="flex items-center space-x-1.5 flex-wrap">
+                              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold" style="background-color: ${st.bg}; color: ${st.color};">${st.emoji} ${escapeHtml(av.equipe)}</span>
+                              <span class="text-xs font-extrabold text-slate-900">${formatFCFA(av.montant)}</span>
+                            </div>
+                            <div class="text-[11px] text-slate-500 mt-1">
+                              <span>${escapeHtml(av.date)}</span>
+                              ${av.nom ? ` • <strong class="text-slate-700">${escapeHtml(av.nom)}</strong>` : ''}
+                              ${av.note ? ` • <span class="italic">${escapeHtml(av.note)}</span>` : ''}
+                            </div>
+                          </div>
+                          <button onclick="deleteTeamAvance('${container.id}', '${av.id}')" title="Supprimer cette avance" class="w-8 h-8 rounded-lg bg-white text-red-500 hover:bg-red-50 flex items-center justify-center border border-slate-200 shrink-0">
+                            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                          </button>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                </div>
               </div>
 
               <!-- Bouton fixe en bas "+ Ajouter un produit" -->
@@ -1848,6 +2132,137 @@
           </ScrollView>
         </KeyboardAvoidingView>
       `;
+    }
+
+    function openAddTeamAvanceModal(containerId) {
+      const container = appContainers.find(c => c.id === containerId);
+      if (!container) return;
+      if (container.closed) { showToast("Conteneur clôturé"); return; }
+
+      const modalBox = document.getElementById("modal-box");
+      const backdrop = document.getElementById("modal-backdrop");
+      if (!modalBox || !backdrop) return;
+
+      const todayIso = new Date().toISOString().split('T')[0];
+
+      modalBox.innerHTML = `
+        <div class="p-5 border-b border-slate-100 flex items-center justify-between">
+          <div>
+            <h3 class="font-extrabold text-base text-slate-900">Ajouter une avance équipe</h3>
+            <p class="text-[11px] text-slate-400">${escapeHtml(container.name)}</p>
+          </div>
+          <button onclick="closeModal()" class="w-7 h-7 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+        </div>
+        <KeyboardAvoidingView behavior="height" style="flex:1; width:100%;">
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle="flexGrow:1, paddingBottom:150" class="keyboard-scroll-view" style="flex-grow:1; padding-bottom:150px; width:100%; max-height:75vh; overflow-y:auto;">
+            <form onsubmit="handleSaveTeamAvance(event, '${containerId}')" class="p-5 space-y-3.5">
+              <div>
+                <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Équipe *</label>
+                <select id="team-avance-equipe" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-bold text-slate-900">
+                  <option value="Feu">🔥 Équipe Feu</option>
+                  <option value="Eau">💧 Équipe Eau</option>
+                  <option value="Table">🧺 Équipe Table</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Montant (FCFA) *</label>
+                <input type="number" id="team-avance-montant" required min="1" step="1" placeholder="Ex: 50000" onfocus="ensureInputVisible(this)" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-bold text-slate-900" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Date *</label>
+                <input type="date" id="team-avance-date" required value="${todayIso}" onfocus="ensureInputVisible(this)" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Nom du receveur (facultatif)</label>
+                <input type="text" id="team-avance-nom" placeholder="Ex: Chef d'équipe / Paul" onfocus="ensureInputVisible(this)" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Note (facultatif)</label>
+                <input type="text" id="team-avance-note" placeholder="Ex: Tranche 1 préparation" onfocus="ensureInputVisible(this)" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs" />
+              </div>
+              <div class="flex items-center space-x-2 pt-2">
+                <button type="button" onclick="closeModal()" class="w-1/2 bg-slate-100 text-slate-700 font-bold py-3 rounded-xl text-xs">Annuler</button>
+                <button type="submit" class="w-1/2 text-white font-bold py-3 rounded-xl text-xs shadow-md" style="background-color: #166534;">Enregistrer</button>
+              </div>
+            </form>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      `;
+
+      backdrop.classList.remove("hidden");
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function handleSaveTeamAvance(e, containerId) {
+      e.preventDefault();
+      const container = appContainers.find(c => c.id === containerId);
+      if (!container) return;
+
+      const equipe = normalizeTeamName(document.getElementById("team-avance-equipe")?.value);
+      const montant = parseFloat(document.getElementById("team-avance-montant")?.value) || 0;
+      const isoDate = document.getElementById("team-avance-date")?.value || new Date().toISOString().split('T')[0];
+      const nom = (document.getElementById("team-avance-nom")?.value || "").trim();
+      const note = (document.getElementById("team-avance-note")?.value || "").trim();
+
+      if (montant <= 0) {
+        alert("Veuillez saisir un montant valide en FCFA.");
+        return;
+      }
+
+      if (!Array.isArray(container.avances)) container.avances = [];
+      container.avances.push({
+        id: "tav-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
+        equipe,
+        montant,
+        date: formatDateDisplay(isoDate),
+        isoDate,
+        nom,
+        note
+      });
+
+      saveContainers();
+      if (window.AndroidBridge && typeof window.AndroidBridge.updateActiveContainer === 'function') {
+        window.AndroidBridge.updateActiveContainer(JSON.stringify(container));
+      }
+      closeModal();
+      showToast(`Avance ${equipe} de ${formatFCFA(montant)} enregistrée !`);
+      renderCurrentView();
+    }
+
+    function deleteTeamAvance(containerId, avanceId) {
+      const container = appContainers.find(c => c.id === containerId);
+      if (!container) return;
+      if (container.closed) { showToast("Dossier clôturé"); return; }
+      if (!Array.isArray(container.avances)) return;
+
+      if (confirm("Supprimer cette avance d'équipe ?")) {
+        container.avances = container.avances.filter(a => a.id !== avanceId);
+        saveContainers();
+        if (window.AndroidBridge && typeof window.AndroidBridge.updateActiveContainer === 'function') {
+          window.AndroidBridge.updateActiveContainer(JSON.stringify(container));
+        }
+        showToast("Avance supprimée");
+        renderCurrentView();
+      }
+    }
+
+    function shareTeamWhatsApp(containerId, equipeRaw) {
+      const container = appContainers.find(c => c.id === containerId);
+      if (!container) return;
+      const equipe = normalizeTeamName(equipeRaw);
+      const teamStats = getContainerTeamStats(container);
+      const t = teamStats.teams[equipe];
+      const nomConteneur = container.nom || container.name || "Conteneur";
+      const resteValue = Math.max(0, t.reste);
+
+      const texte = `Rapport Final - ${nomConteneur} - Équipe ${equipe} ${t.emoji} Total Kg: ${formatFrNumber(teamStats.totalKg, 1)} Kg | Total à Payer: ${formatFCFA(t.total)} | Avances: ${formatFCFA(t.avances)} | RESTE À PAYER: ${formatFCFA(resteValue)} | Merci - ProdSuivi PRO`;
+      const waUrl = `https://wa.me/?text=${encodeURIComponent(texte)}`;
+
+      if (window.AndroidBridge) {
+        window.location.href = waUrl;
+      } else {
+        window.open(waUrl, '_blank', 'noopener,noreferrer');
+      }
     }
 
     function renderProductsCardsHtml(productsWithProg, container) {
@@ -1883,6 +2298,9 @@
 
         const barWidth = Math.min(100, Math.max(0, p.progression));
         const barColor = p.progression >= 100 ? 'bg-emerald-600' : (p.progression >= 80 ? 'bg-orange-500' : 'bg-slate-500');
+        const mFeu = p.montantFeu !== undefined ? p.montantFeu : (p.mass * (parseFloat(p.prixFeu) || 0));
+        const mEau = p.montantEau !== undefined ? p.montantEau : (p.mass * (parseFloat(p.prixEau) || 0));
+        const mTable = p.montantTable !== undefined ? p.montantTable : (p.mass * (parseFloat(p.prixTable) || 0));
 
         return `
           <div style="background-color: ${cardBg}; border: 1.5px solid ${cardBorder};" class="rounded-2xl p-3.5 shadow-sm transition-all">
@@ -1905,6 +2323,22 @@
                 <!-- Barre de progression fine (0 à 100%) -->
                 <div class="w-full bg-slate-200/80 h-1.5 rounded-full mt-2 overflow-hidden">
                   <div class="${barColor} h-full rounded-full transition-all duration-300" style="width: ${barWidth}%;"></div>
+                </div>
+
+                <!-- Montants par Équipe (Feu, Eau, Table) -->
+                <div class="v4-team-grid mt-2">
+                  <div class="rounded-lg px-2 py-1 text-center" style="background-color: rgba(255,255,255,0.85); border: 1px solid #fed7aa;">
+                    <div class="text-[9px] font-bold" style="color: #9a3412;">🔥 Feu</div>
+                    <div class="text-[10px] font-extrabold text-slate-900">${formatFCFA(mFeu)}</div>
+                  </div>
+                  <div class="rounded-lg px-2 py-1 text-center" style="background-color: rgba(255,255,255,0.85); border: 1px solid #bae6fd;">
+                    <div class="text-[9px] font-bold" style="color: #075985;">💧 Eau</div>
+                    <div class="text-[10px] font-extrabold text-slate-900">${formatFCFA(mEau)}</div>
+                  </div>
+                  <div class="rounded-lg px-2 py-1 text-center" style="background-color: rgba(255,255,255,0.85); border: 1px solid #bbf7d0;">
+                    <div class="text-[9px] font-bold" style="color: #166534;">🧺 Table</div>
+                    <div class="text-[10px] font-extrabold text-slate-900">${formatFCFA(mTable)}</div>
+                  </div>
                 </div>
 
                 <div class="flex items-center space-x-2 text-[11px] text-slate-500 mt-2 font-medium">
@@ -1937,13 +2371,30 @@
       const container = appContainers.find(c => c.id === currentContainerId);
       if (listEl && container) {
         let prods = container.products.map(p => {
-          const mass = parseFloat(p.mass) || 0;
-          const obj = parseFloat(p.objectifKg) || mass || 1;
-          const ctnW = parseFloat(p.cartonWeight) || 1;
+          const mass = getProductMassKg(p);
+          const obj = parseFloat(p.objectifKg !== undefined ? p.objectifKg : p.objectif) || mass || 1;
+          const ctnW = parseFloat(p.cartonWeight || p.poidsCtn) || 1;
           const cartons = mass / ctnW;
           const progression = obj > 0 ? (mass / obj) * 100 : 0;
           const isCompleted = mass >= obj;
-          return { ...p, mass, obj, ctnW, cartons, progression, isCompleted };
+          const prixFeu = parseFloat(p.prixFeu) || 0;
+          const prixEau = parseFloat(p.prixEau) || 0;
+          const prixTable = parseFloat(p.prixTable) || 0;
+          return {
+            ...p,
+            mass,
+            obj,
+            ctnW,
+            cartons,
+            progression,
+            isCompleted,
+            prixFeu,
+            prixEau,
+            prixTable,
+            montantFeu: mass * prixFeu,
+            montantEau: mass * prixEau,
+            montantTable: mass * prixTable
+          };
         });
         if (val.trim()) {
           const q = val.toLowerCase();
@@ -2340,6 +2791,8 @@
       product.weighings.push({ date: dateStr, mass: val });
 
       product.mass = product.weighings.reduce((acc, w) => acc + (parseFloat(w.mass) || 0), 0);
+      product.masse = product.mass;
+      product.realise = product.mass;
       saveContainers();
       if (window.AndroidBridge && typeof window.AndroidBridge.updateActiveContainer === 'function') {
         window.AndroidBridge.updateActiveContainer(JSON.stringify(container));
@@ -2359,6 +2812,8 @@
         if (!isNaN(val) && val > 0) {
           cur.mass = val;
           p.mass = p.weighings.reduce((acc, w) => acc + (parseFloat(w.mass) || 0), 0);
+          p.masse = p.mass;
+          p.realise = p.mass;
           saveContainers();
           showToast("Pesée mise à jour");
           renderCurrentView();
@@ -2373,6 +2828,8 @@
       if (confirm(`Supprimer la pesée #${idx + 1} ?`)) {
         p.weighings.splice(idx, 1);
         p.mass = p.weighings.reduce((acc, w) => acc + (parseFloat(w.mass) || 0), 0);
+        p.masse = p.mass;
+        p.realise = p.mass;
         saveContainers();
         showToast("Pesée supprimée");
         renderCurrentView();
@@ -2807,7 +3264,7 @@
                   <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[9px] font-bold uppercase">Interne</span>
                 </div>
                 <p class="text-[11px] text-slate-600 mt-1 leading-snug">
-                  Tout le PDF Production + Prix du Kilo (FCFA), Montant Total, Total Avances, Reste à Payer et totaux généraux.
+                  Tout le PDF Production + Montants + Page 2 <strong>"FICHE DE PAIE & AVANCES"</strong> (Équipes Feu, Eau, Table).
                 </p>
               </div>
             </div>
@@ -2942,20 +3399,23 @@
         const extraColsCount = (showPrixKilo ? 1 : 0) + (showMontantTotal ? 1 : 0) + (showAvances ? 1 : 0) + (showResteAPayer ? 1 : 0);
 
         const nomConteneur = conteneurActif.nom || conteneurActif.name || "COMACAM SUARL";
+        // IMPORTANT V4 : Utiliser TOUS les produits de l'array sans filtrage
         const listeProduits = conteneurActif.listeProduits || conteneurActif.products || [];
         const periodInfo = computeContainerPeriod(conteneurActif);
+        const teamStats = getContainerTeamStats(conteneurActif);
 
-        // 2. Calcul dynamique strict par produit + cumul global avances
+        // 2. Calcul dynamique strict par produit (totalKg = sum(parseFloat(p.masse))) + cumul global avances
         let totalKg = 0;
         let totalObjKg = 0;
         let totalCartons = 0;
         let montantTotalGeneral = 0;
         let totalAvancesGlobal = 0;
         const allAvancesList = [];
+        const fichePaieRows = [];
 
         const tableRows = listeProduits.map((p, index) => {
           const pNom = p.nom || p.name || `Produit ${index + 1}`;
-          const pMass = parseFloat(p.realise !== undefined ? p.realise : (p.mass !== undefined ? p.mass : (p.poids !== undefined ? p.poids : (p.weighings ? p.weighings.reduce((sum, w) => sum + (parseFloat(w.mass)||0), 0) : 0)))) || 0;
+          const pMass = getProductMassKg(p);
           const pObj = parseFloat(p.objectif !== undefined ? p.objectif : (p.objectifKg !== undefined ? p.objectifKg : pMass)) || pMass || 0;
           const pPoidsCtn = parseFloat(p.poidsCtn !== undefined ? p.poidsCtn : (p.cartonWeight !== undefined ? p.cartonWeight : 20.0)) || 20.0;
           const pCartons = pPoidsCtn > 0 ? (pMass / pPoidsCtn) : 0;
@@ -2978,6 +3438,21 @@
           if (!isProductionOnly) {
             const pPrixKilo = parseFloat(p.prixKilo) || 0;
             const pMontant = pMass * pPrixKilo;
+            const pPrixFeu = parseFloat(p.prixFeu) || 0;
+            const pPrixEau = parseFloat(p.prixEau) || 0;
+            const pPrixTable = parseFloat(p.prixTable) || 0;
+            const mFeu = pMass * pPrixFeu;
+            const mEau = pMass * pPrixEau;
+            const mTable = pMass * pPrixTable;
+
+            fichePaieRows.push([
+              pNom,
+              `${formatFrNumber(pMass, 1)} Kg`,
+              formatFCFA(mFeu),
+              formatFCFA(mEau),
+              formatFCFA(mTable)
+            ]);
+
             const pAvances = Array.isArray(p.avances) ? p.avances : [];
             let pAvancesSum = 0;
             pAvances.forEach(a => {
@@ -3028,6 +3503,7 @@
         const respPhone = conteneurActif.producerPhone || conteneurActif.telephone || (typeof currentAuthUser !== 'undefined' && currentAuthUser && currentAuthUser.phone) || '';
 
         const mapProductPayload = (p) => {
+          const m = getProductMassKg(p);
           const base = {
             nom: p.nom || p.name,
             name: p.nom || p.name,
@@ -3035,14 +3511,18 @@
             cartonWeight: parseFloat(p.poidsCtn || p.cartonWeight || 20),
             pcWeight: parseFloat(p.pcWeight || 1),
             pcsPerCarton: parseInt(p.pcsPerCarton || 20),
-            objectif: parseFloat(p.objectif || p.objectifKg || p.mass || 0),
-            objectifKg: parseFloat(p.objectif || p.objectifKg || p.mass || 0),
-            mass: parseFloat(p.mass !== undefined ? p.mass : (p.realise || 0)),
-            realise: parseFloat(p.mass !== undefined ? p.mass : (p.realise || 0)),
+            objectif: parseFloat(p.objectif || p.objectifKg || m || 0),
+            objectifKg: parseFloat(p.objectif || p.objectifKg || m || 0),
+            mass: m,
+            masse: m,
+            realise: m,
             weighings: p.weighings || []
           };
           if (!isProductionOnly) {
             base.prixKilo = parseFloat(p.prixKilo) || 0;
+            base.prixFeu = parseFloat(p.prixFeu) || 0;
+            base.prixEau = parseFloat(p.prixEau) || 0;
+            base.prixTable = parseFloat(p.prixTable) || 0;
             base.avances = p.avances || [];
           }
           return base;
@@ -3072,6 +3552,7 @@
         if (!isProductionOnly) {
           containerPayload.montantTotalGeneral = montantTotalGeneral;
           containerPayload.totalAvancesGlobal = totalAvancesGlobal;
+          containerPayload.avances = teamStats.sortedAvances;
         }
 
         // Création du document jsPDF + autoTable (100% JavaScript, sans window.print())
@@ -3320,6 +3801,120 @@
         doc.setTextColor(100, 116, 139);
         doc.text(`Date d'impression : ${printDateStr}   •   ${nomConteneur} - ProdSuivi PRO`, 10, y + 21);
 
+        // 7. 2ème Page / 2ème Tableau "FICHE DE PAIE & AVANCES" (STRICTEMENT ABSENT EN MODE PRODUCTION)
+        if (!isProductionOnly) {
+          doc.addPage();
+          doc.setFillColor(22, 101, 52);
+          doc.rect(0, 0, pageW, 28, "F");
+          doc.setTextColor(255, 255, 255);
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(14);
+          doc.text("FICHE DE PAIE & AVANCES", 10, 12.5);
+          doc.setFontSize(8.5);
+          doc.setFont("helvetica", "normal");
+          doc.text(`Conteneur : ${nomConteneur}   |   Total Kg : ${formatFrNumber(totalKg, 1)} Kg   |   Date : ${printDateOnly}`, 10, 21.5);
+
+          const paieRows = fichePaieRows.length > 0
+            ? fichePaieRows
+            : [["Aucun produit dans ce conteneur", "0,0 Kg", "0 FCFA", "0 FCFA", "0 FCFA"]];
+
+          doc.autoTable({
+            startY: 34,
+            margin: { left: 10, right: 10 },
+            head: [["Produit", "Kg", "Feu", "Eau", "Table"]],
+            body: paieRows,
+            foot: [[
+              "TOTAL GÉNÉRAL",
+              `${formatFrNumber(totalKg, 1)} Kg`,
+              formatFCFA(teamStats.totalFeu),
+              formatFCFA(teamStats.totalEau),
+              formatFCFA(teamStats.totalTable)
+            ]],
+            theme: "striped",
+            headStyles: { fillColor: [22, 101, 52], textColor: [255, 255, 255], fontStyle: "bold", fontSize: 8.5, halign: "center", cellPadding: 2.3 },
+            footStyles: { fillColor: [22, 101, 52], textColor: [255, 255, 255], fontStyle: "bold", fontSize: 8.5, halign: "right", cellPadding: 2.3 },
+            columnStyles: {
+              0: { cellWidth: contentW * 0.34, fontStyle: "bold", halign: "left" },
+              1: { cellWidth: contentW * 0.15, halign: "right", fontStyle: "bold" },
+              2: { cellWidth: contentW * 0.17, halign: "right" },
+              3: { cellWidth: contentW * 0.17, halign: "right" },
+              4: { cellWidth: contentW * 0.17, halign: "right" }
+            },
+            styles: { fontSize: 8, cellPadding: 2.2 }
+          });
+
+          let y2 = (doc.lastAutoTable ? doc.lastAutoTable.finalY : 70) + 9;
+          if (y2 + 40 > pageH - 14) { doc.addPage(); y2 = 16; }
+
+          doc.setTextColor(22, 101, 52);
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(10);
+          doc.text("RÉCAPITULATIF PAR ÉQUIPE (FEU / EAU / TABLE)", 10, y2);
+          y2 += 3;
+
+          const teamRecapRows = ["Feu", "Eau", "Table"].map(eqKey => {
+            const t = teamStats.teams[eqKey];
+            const resteTxt = t.reste <= 0 ? "0 FCFA (SOLDÉ)" : formatFCFA(t.reste);
+            return [eqKey, formatFCFA(t.total), formatFCFA(t.avances), resteTxt];
+          });
+
+          doc.autoTable({
+            startY: y2,
+            margin: { left: 10, right: 10 },
+            head: [["Équipe", "Total à Payer", "Avances", "Reste à Payer"]],
+            body: teamRecapRows,
+            foot: [[
+              "TOTAL ÉQUIPES",
+              formatFCFA(teamStats.totalEquipes),
+              formatFCFA(teamStats.totalAvancesEquipes),
+              teamStats.resteEquipes <= 0 ? "0 FCFA (SOLDÉ)" : formatFCFA(teamStats.resteEquipes)
+            ]],
+            theme: "grid",
+            headStyles: { fillColor: [20, 83, 45], textColor: [255, 255, 255], fontStyle: "bold", fontSize: 8.5, halign: "center" },
+            footStyles: { fillColor: [20, 83, 45], textColor: [255, 255, 255], fontStyle: "bold", fontSize: 8.5, halign: "right" },
+            columnStyles: {
+              0: { cellWidth: contentW * 0.25, fontStyle: "bold", halign: "left" },
+              1: { cellWidth: contentW * 0.25, halign: "right" },
+              2: { cellWidth: contentW * 0.25, halign: "right" },
+              3: { cellWidth: contentW * 0.25, halign: "right", fontStyle: "bold" }
+            },
+            styles: { fontSize: 8.2, cellPadding: 2.5 }
+          });
+
+          y2 = (doc.lastAutoTable ? doc.lastAutoTable.finalY : y2 + 30) + 9;
+          if (showAvances && teamStats.sortedAvances.length > 0) {
+            if (y2 + 24 > pageH - 14) { doc.addPage(); y2 = 16; }
+            doc.setTextColor(30, 41, 59);
+            doc.setFont("helvetica", "bold");
+            doc.setFontSize(9);
+            doc.text(`HISTORIQUE DES AVANCES ÉQUIPES (${teamStats.sortedAvances.length})`, 10, y2);
+            y2 += 3;
+
+            doc.autoTable({
+              startY: y2,
+              margin: { left: 10, right: 10 },
+              head: [["Date", "Équipe", "Receveur", "Note", "Montant (FCFA)"]],
+              body: teamStats.sortedAvances.map(a => [
+                a.date,
+                a.equipe,
+                a.nom || "-",
+                a.note || "-",
+                formatFCFA(a.montant)
+              ]),
+              theme: "striped",
+              headStyles: { fillColor: [51, 65, 85], textColor: [255, 255, 255], fontStyle: "bold", fontSize: 7.8 },
+              columnStyles: {
+                0: { cellWidth: contentW * 0.16 },
+                1: { cellWidth: contentW * 0.14, fontStyle: "bold" },
+                2: { cellWidth: contentW * 0.22 },
+                3: { cellWidth: contentW * 0.26 },
+                4: { cellWidth: contentW * 0.22, halign: "right", fontStyle: "bold" }
+              },
+              styles: { fontSize: 7.5, cellPadding: 2 }
+            });
+          }
+        }
+
         // Couche 2 : Couche invisible cachée (sans montants en mode Production)
         const { base64Data } = buildPdfBase64AndEmbedData(doc, containerPayload);
 
@@ -3509,17 +4104,21 @@
         containersList.forEach(c => {
           const prods = c.listeProduits || c.products || [];
           nbElements += prods.length;
+          (Array.isArray(c.avances) ? c.avances : []).forEach(a => {
+            totalAvances += parseFloat(a.montant) || 0;
+          });
           prods.forEach((p, i) => {
             const pNom = p.nom || p.name || ('Produit ' + (i + 1));
             const weighings = Array.isArray(p.weighings) ? p.weighings : [];
             const pKg = weighings.length > 0
               ? weighings.reduce((s, w) => s + (parseFloat(w.mass) || 0), 0)
-              : (parseFloat(p.realise !== undefined ? p.realise : (p.mass !== undefined ? p.mass : (p.poids || 0))) || 0);
+              : getProductMassKg(p);
             const ctnW = parseFloat(p.cartonWeight || p.poidsCtn || 20) || 20;
             const prixK = parseFloat(p.prixKilo) || 0;
+            const teamPrixSum = (parseFloat(p.prixFeu) || 0) + (parseFloat(p.prixEau) || 0) + (parseFloat(p.prixTable) || 0);
             totalPoids += pKg;
             totalCartons += (ctnW > 0 ? pKg / ctnW : 0);
-            totalMontant += pKg * prixK;
+            totalMontant += pKg * (teamPrixSum > 0 ? teamPrixSum : prixK);
             (Array.isArray(p.avances) ? p.avances : []).forEach(a => {
               totalAvances += parseFloat(a.montant) || 0;
             });
@@ -3711,7 +4310,8 @@
         locked: false,
         producerPhone: currentAuthUser?.phone || "",
         producerName: currentAuthUser?.name || "Producteur",
-        products: []
+        products: [],
+        avances: []
       });
 
       saveContainers();
@@ -3745,7 +4345,7 @@
 
       modalBox.innerHTML = `
         <div class="p-5 border-b border-slate-100 flex items-center justify-between">
-          <h3 class="font-extrabold text-base text-slate-900">${isEdit ? 'Modifier le Produit' : 'Ajouter un Produit (V3)'}</h3>
+          <h3 class="font-extrabold text-base text-slate-900">${isEdit ? 'Modifier le Produit' : 'Ajouter un Produit (V4)'}</h3>
           <button onclick="closeModal()" class="w-7 h-7 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
         </div>
 
@@ -3767,7 +4367,7 @@
                   id="prod-v3-objectif" 
                   step="0.1" 
                   required
-                  value="${isEdit ? (product.objectifKg || product.mass || 1500) : 1500}"
+                  value="${isEdit ? (product.objectifKg || getProductMassKg(product) || 1500) : 1500}"
                   placeholder="Ex: 1500.0" 
                   onfocus="ensureInputVisible(this)"
                   class="w-full bg-white border border-emerald-300 rounded-xl p-2.5 text-xs text-slate-900 font-black focus:ring-2 focus:ring-emerald-500 mt-1" 
@@ -3792,11 +4392,30 @@
               <div class="grid grid-cols-2 gap-2">
                 <div>
                   <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Masse actuelle (Kg) *</label>
-                  <input type="number" id="prod-v3-mass" step="0.1" required value="${isEdit ? product.mass : 0}" placeholder="ex: 1540.0" onfocus="ensureInputVisible(this)" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-bold" />
+                  <input type="number" id="prod-v3-mass" step="0.1" required value="${isEdit ? getProductMassKg(product) : 0}" placeholder="ex: 1540.0" onfocus="ensureInputVisible(this)" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-bold" />
                 </div>
                 <div>
                   <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Prix du Kilo (FCFA)</label>
                   <input type="number" id="prod-v3-prix-kilo" step="1" min="0" value="${isEdit ? (parseFloat(product.prixKilo) || 0) : 0}" placeholder="Ex: 150" onfocus="ensureInputVisible(this)" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-bold text-agro-800" />
+                </div>
+              </div>
+
+              <!-- NOUVELLE FONCTION 1 : PRIX PAR ÉQUIPE (FEU, EAU, TABLE) -->
+              <div class="bg-slate-50 p-3 rounded-2xl border border-slate-200 space-y-2">
+                <div class="text-[11px] font-extrabold uppercase text-slate-800">Tarifs Équipes (FCFA / Kg)</div>
+                <div class="v4-team-grid">
+                  <div>
+                    <label class="block text-[10px] font-bold mb-1" style="color:#9a3412;">🔥 Prix Feu</label>
+                    <input type="number" id="prod-v3-prix-feu" step="1" min="0" value="${isEdit ? (parseFloat(product.prixFeu) || 0) : 0}" placeholder="0" onfocus="ensureInputVisible(this)" class="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-900" />
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold mb-1" style="color:#075985;">💧 Prix Eau</label>
+                    <input type="number" id="prod-v3-prix-eau" step="1" min="0" value="${isEdit ? (parseFloat(product.prixEau) || 0) : 0}" placeholder="0" onfocus="ensureInputVisible(this)" class="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-900" />
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold mb-1" style="color:#166534;">🧺 Prix Table</label>
+                    <input type="number" id="prod-v3-prix-table" step="1" min="0" value="${isEdit ? (parseFloat(product.prixTable) || 0) : 0}" placeholder="0" onfocus="ensureInputVisible(this)" class="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-bold text-slate-900" />
+                  </div>
                 </div>
               </div>
 
@@ -3837,6 +4456,9 @@
       const cartonWeight = parseFloat(document.getElementById("prod-v3-carton-weight").value) || (pcWeight * pcsPerCarton);
       const mass = parseFloat(document.getElementById("prod-v3-mass").value) || 0;
       const prixKilo = parseFloat(document.getElementById("prod-v3-prix-kilo")?.value) || 0;
+      const prixFeu = parseFloat(document.getElementById("prod-v3-prix-feu")?.value) || 0;
+      const prixEau = parseFloat(document.getElementById("prod-v3-prix-eau")?.value) || 0;
+      const prixTable = parseFloat(document.getElementById("prod-v3-prix-table")?.value) || 0;
       const desc = document.getElementById("prod-v3-desc").value.trim();
 
       if (!name) return;
@@ -3845,12 +4467,20 @@
         const p = container.products.find(x => x.id === productId);
         if (p) {
           p.name = name;
+          p.nom = name;
           p.objectifKg = objectifKg;
+          p.objectif = objectifKg;
           p.pcWeight = pcWeight;
           p.pcsPerCarton = pcsPerCarton;
           p.cartonWeight = cartonWeight;
+          p.poidsCtn = cartonWeight;
           p.mass = mass;
+          p.masse = mass;
+          p.realise = mass;
           p.prixKilo = prixKilo;
+          p.prixFeu = prixFeu;
+          p.prixEau = prixEau;
+          p.prixTable = prixTable;
           p.desc = desc;
           if (!p.weighings || p.weighings.length === 0) p.weighings = [{ date: formatDateShortFR(new Date()), mass }];
           if (!Array.isArray(p.avances)) p.avances = [];
@@ -3860,12 +4490,20 @@
         container.products.push({
           id: "p-" + Date.now(),
           name,
+          nom: name,
           objectifKg,
+          objectif: objectifKg,
           pcWeight,
           pcsPerCarton,
           cartonWeight,
+          poidsCtn: cartonWeight,
           mass,
+          masse: mass,
+          realise: mass,
           prixKilo,
+          prixFeu,
+          prixEau,
+          prixTable,
           desc,
           sealed: true,
           weighings: mass > 0 ? [{ date: formatDateShortFR(new Date()), mass }] : [],

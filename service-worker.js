@@ -1,4 +1,4 @@
-const CACHE_NAME = 'prodSuivi-pro-v7';
+const CACHE_NAME = 'prodSuivi-pro-v8';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -18,7 +18,7 @@ self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      console.log('[Service Worker] Mise en cache locale des ressources hors-ligne v7');
+      console.log('[Service Worker] Mise en cache locale des ressources hors-ligne v8');
       return cache.addAll(ASSETS_TO_CACHE);
     })
   );
