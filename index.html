@@ -3404,11 +3404,87 @@
           showAvances: Boolean(document.getElementById("opt-chk-avances")?.checked),
           showResteAPayer: Boolean(document.getElementById("opt-chk-reste")?.checked)
         };
-        closeModal();
         const pdfTarget = (conteneurActif && conteneurActif.reportMode === 'partner_preview')
           ? conteneurActif
           : (conteneurActif.id || conteneurActif);
-        buildAndDownloadContainerPDF_V3(pdfTarget, exportOptions);
+        openFichePaieConfirmModal(pdfTarget, exportOptions, nomConteneur, nbProduits);
+      };
+    }
+
+    function openFichePaieConfirmModal(pdfTarget, baseOptions, nomConteneur, nbProduits) {
+      const modalBox = document.getElementById("modal-box");
+      const backdrop = document.getElementById("modal-backdrop");
+      if (!modalBox || !backdrop) {
+        buildAndDownloadContainerPDF_V3(pdfTarget, {
+          mode: 'personnalise',
+          showPrixKilo: false,
+          showMontantTotal: true,
+          showAvances: true,
+          showResteAPayer: false,
+          includeFichePaie: false
+        });
+        return;
+      }
+
+      modalBox.innerHTML = `
+        <div class="p-4 border-b border-slate-100 flex items-center justify-between">
+          <div class="flex items-center space-x-2.5">
+            <div class="w-9 h-9 rounded-xl bg-agro-100 text-agro-800 flex items-center justify-center">
+              <i data-lucide="file-text" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <h3 class="font-extrabold text-sm text-slate-900">Confirmation PDF</h3>
+              <p class="text-[11px] text-slate-400">${escapeHtml(nomConteneur || 'Conteneur')} • ${nbProduits || 0} produit(s)</p>
+            </div>
+          </div>
+          <button onclick="closeModal()" class="w-8 h-8 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <div class="p-5 space-y-4">
+          <p class="text-sm font-extrabold text-slate-900 text-center leading-snug">
+            Veux-tu ajouter la fiche de paie avec le montant dans ce PDF ?
+          </p>
+
+          <div class="space-y-2.5">
+            <button id="btn-fiche-paie-oui" class="w-full text-white font-extrabold py-3.5 px-4 rounded-xl text-xs shadow-md active:scale-95 transition-all flex items-center justify-center space-x-2" style="background-color: #166534;">
+              <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+              <span>Oui, ajouter</span>
+            </button>
+            <button id="btn-fiche-paie-non" class="w-full bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 font-bold py-3.5 px-4 rounded-xl text-xs active:scale-95 transition-all flex items-center justify-center space-x-2">
+              <i data-lucide="list" class="w-4 h-4 text-agro-800"></i>
+              <span>Non, sans la fiche de paie</span>
+            </button>
+          </div>
+        </div>
+      `;
+
+      backdrop.classList.remove("hidden");
+      if (window.lucide) lucide.createIcons();
+
+      // Ne jamais mémoriser ce choix : chaque demande de PDF repose la question
+      document.getElementById("btn-fiche-paie-oui").onclick = () => {
+        closeModal();
+        const optsOui = {
+          ...baseOptions,
+          mode: (baseOptions && baseOptions.mode === 'personnalise') ? 'personnalise' : 'complet',
+          includeFichePaie: true
+        };
+        buildAndDownloadContainerPDF_V3(pdfTarget, optsOui);
+      };
+
+      document.getElementById("btn-fiche-paie-non").onclick = () => {
+        closeModal();
+        const optsNon = {
+          mode: 'personnalise',
+          showPrixKilo: Boolean(baseOptions && baseOptions.mode === 'personnalise' && baseOptions.showPrixKilo),
+          showMontantTotal: true,
+          showAvances: true,
+          showResteAPayer: Boolean(baseOptions && baseOptions.mode === 'personnalise' && baseOptions.showResteAPayer),
+          includeFichePaie: false
+        };
+        buildAndDownloadContainerPDF_V3(pdfTarget, optsNon);
       };
     }
 
@@ -3427,9 +3503,14 @@
         }
 
         const opts = exportOptions || { mode: 'production' };
-        const mode = opts.mode || 'production';
-        // RÈGLE STRICTE : En mode "production", AUCUN montant ni avance ne peut être inclus
+        const effectiveMode = (opts.includeFichePaie === true && (!opts.mode || opts.mode === 'production'))
+          ? 'complet'
+          : (opts.mode || 'production');
+        const mode = effectiveMode;
+        // RÈGLE STRICTE : En mode "production", AUCUN montant, ni avance, ni Feu/Eau/Table ne peut être inclus.
+        // Si includeFichePaie === false avec montants/avances activés, on garde les montants produits + avances et on retire uniquement la fiche de paie en bas.
         const isProductionOnly = (mode === 'production');
+        const includeFichePaie = !isProductionOnly && (opts.includeFichePaie !== false);
         const showPrixKilo = isProductionOnly ? false : (mode === 'complet' ? true : Boolean(opts.showPrixKilo));
         const showMontantTotal = isProductionOnly ? false : (mode === 'complet' ? true : Boolean(opts.showMontantTotal));
         const showAvances = isProductionOnly ? false : (mode === 'complet' ? true : Boolean(opts.showAvances));
@@ -3840,8 +3921,8 @@
         doc.setTextColor(100, 116, 139);
         doc.text(`Date d'impression : ${printDateStr}   •   ${nomConteneur} - ProdSuivi PRO`, 10, y + 21);
 
-        // 7. 2ème Page / 2ème Tableau "FICHE DE PAIE & AVANCES" (STRICTEMENT ABSENT EN MODE PRODUCTION)
-        if (!isProductionOnly) {
+        // 7. 2ème Page / 2ème Tableau "FICHE DE PAIE & AVANCES" (UNIQUEMENT SI includeFichePaie EST ACTIF)
+        if (includeFichePaie) {
           doc.addPage();
           doc.setFillColor(22, 101, 52);
           doc.rect(0, 0, pageW, 28, "F");
