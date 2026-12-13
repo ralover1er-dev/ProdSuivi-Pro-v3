@@ -3407,6 +3407,26 @@
         const pdfTarget = (conteneurActif && conteneurActif.reportMode === 'partner_preview')
           ? conteneurActif
           : (conteneurActif.id || conteneurActif);
+        const hasMoneyRequested = selectedMode === 'complet' || (
+          selectedMode === 'personnalise' && (
+            exportOptions.showPrixKilo ||
+            exportOptions.showMontantTotal ||
+            exportOptions.showAvances ||
+            exportOptions.showResteAPayer
+          )
+        );
+        if (!hasMoneyRequested) {
+          closeModal();
+          buildAndDownloadContainerPDF_V3(pdfTarget, {
+            mode: 'production',
+            showPrixKilo: false,
+            showMontantTotal: false,
+            showAvances: false,
+            showResteAPayer: false,
+            includeFichePaie: false
+          });
+          return;
+        }
         openFichePaieConfirmModal(pdfTarget, exportOptions, nomConteneur, nbProduits);
       };
     }
