@@ -663,22 +663,45 @@
       syncAutoBackupToNative();
     }
 
+    function getContainerProducts(c) {
+      if (!c) return [];
+      if (Array.isArray(c.products)) return c.products;
+      if (Array.isArray(c.listeProduits)) return c.listeProduits;
+      return [];
+    }
+
+    function syncContainerProductsMirror(list) {
+      (list || []).forEach(c => {
+        if (!c || typeof c !== 'object') return;
+        if (!Array.isArray(c.products)) {
+          c.products = Array.isArray(c.listeProduits) ? c.listeProduits : [];
+        }
+        c.listeProduits = c.products;
+      });
+      return list;
+    }
+
     function loadContainers() {
       try {
         const s = localStorage.getItem("prodsuivi_containers_v3");
         if (s) {
           const parsed = JSON.parse(s);
-          if (Array.isArray(parsed)) {
-            return parsed;
-          }
+          if (Array.isArray(parsed)) return syncContainerProductsMirror(parsed);
         }
       } catch (e) {}
       return [];
     }
 
     function saveContainers() {
+      syncContainerProductsMirror(appContainers);
       try { localStorage.setItem("prodsuivi_containers_v3", JSON.stringify(appContainers)); } catch (e) {}
       idbSetItem("prodsuivi_containers_v3", appContainers);
+      try {
+        if (currentContainerId && window.AndroidBridge && typeof window.AndroidBridge.updateActiveContainer === 'function') {
+          const activeCont = appContainers.find(c => c.id === currentContainerId);
+          if (activeCont) window.AndroidBridge.updateActiveContainer(JSON.stringify(activeCont));
+        }
+      } catch (e) {}
       syncAutoBackupToNative();
     }
 
@@ -810,7 +833,7 @@
         const summaryRows = [];
         containersList.forEach(c => {
           const cName = c.name || c.nom || "Conteneur";
-          const prods = c.products || c.listeProduits || [];
+          const prods = getContainerProducts(c);
           const containerTeamAvSum = (Array.isArray(c.avances) ? c.avances : []).reduce((s, a) => s + (parseFloat(a.montant) || 0), 0);
           if (prods.length === 0) {
             summaryRows.push([cName, "(Aucun produit)", "0,0 Kg", "0,0", "0 FCFA", formatFCFA(containerTeamAvSum)]);
@@ -958,7 +981,7 @@
     }
 
     function getContainerTeamStats(container) {
-      const products = (container && (container.products || container.listeProduits)) || [];
+      const products = getContainerProducts(container);
       const rawAvances = (container && Array.isArray(container.avances)) ? container.avances : [];
 
       let totalKg = 0;
@@ -1279,7 +1302,7 @@
 
     function computeContainerPeriod(container) {
       const dates = [];
-      const products = container?.products || container?.listeProduits || [];
+      const products = getContainerProducts(container);
       products.forEach(p => {
         (p.weighings || []).forEach(w => {
           const d = parseAnyDateToDate(w.date);
@@ -3198,28 +3221,52 @@
       }
     }
 
-    function openPdfExportChoiceModal_V3(selectedContainerId) {
-      let conteneurActif = null;
+    function resolveLatestContainerForPdf(selectedContainerId) {
+      // Recharger la liste complète à jour depuis localStorage avant toute génération PDF
+      let latestList = appContainers;
+      try {
+        const raw = localStorage.getItem("prodsuivi_containers_v3");
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            latestList = syncContainerProductsMirror(parsed);
+            appContainers = latestList;
+          }
+        }
+      } catch (e) {}
+
       if (typeof selectedContainerId === 'object' && selectedContainerId !== null) {
-        conteneurActif = selectedContainerId;
-      } else if (typeof selectedContainerId === 'string' && selectedContainerId.trim() !== '') {
-        conteneurActif = appContainers.find(c => c.id === selectedContainerId);
+        if (selectedContainerId.id) {
+          const storedMatch = latestList.find(c => c.id === selectedContainerId.id);
+          if (storedMatch && selectedContainerId.reportMode !== 'partner_preview') {
+            return storedMatch;
+          }
+        }
+        return selectedContainerId;
       }
-      if (!conteneurActif) {
-        const activeId = currentContainerId || (appContainers[0] ? appContainers[0].id : null);
-        conteneurActif = appContainers.find(c => c.id === activeId) || appContainers[0];
+
+      if (typeof selectedContainerId === 'string' && selectedContainerId.trim() !== '') {
+        const found = latestList.find(c => c.id === selectedContainerId);
+        if (found) return found;
       }
+
+      const activeId = currentContainerId || (latestList[0] ? latestList[0].id : null);
+      return latestList.find(c => c.id === activeId) || latestList[0] || null;
+    }
+
+    function openPdfExportChoiceModal_V3(selectedContainerId) {
+      const conteneurActif = resolveLatestContainerForPdf(selectedContainerId);
       if (!conteneurActif) {
         showToast("Veuillez d'abord sélectionner ou créer un conteneur.");
         return;
       }
 
       const nomConteneur = conteneurActif.nom || conteneurActif.name || "COMACAM SUARL";
-      const nbProduits = (conteneurActif.listeProduits || conteneurActif.products || []).length;
+      const nbProduits = getContainerProducts(conteneurActif).length;
       const modalBox = document.getElementById("modal-box");
       const backdrop = document.getElementById("modal-backdrop");
       if (!modalBox || !backdrop) {
-        buildAndDownloadContainerPDF_V3(conteneurActif, { mode: 'production' });
+        buildAndDownloadContainerPDF_V3(conteneurActif.id || conteneurActif, { mode: 'production' });
         return;
       }
 
@@ -3358,7 +3405,10 @@
           showResteAPayer: Boolean(document.getElementById("opt-chk-reste")?.checked)
         };
         closeModal();
-        buildAndDownloadContainerPDF_V3(conteneurActif, exportOptions);
+        const pdfTarget = (conteneurActif && conteneurActif.reportMode === 'partner_preview')
+          ? conteneurActif
+          : (conteneurActif.id || conteneurActif);
+        buildAndDownloadContainerPDF_V3(pdfTarget, exportOptions);
       };
     }
 
@@ -3369,19 +3419,8 @@
           return;
         }
 
-        // 1. Récupération du conteneur actif actuel (sans mock data)
-        let conteneurActif = null;
-        if (typeof selectedContainerId === 'object' && selectedContainerId !== null) {
-          conteneurActif = selectedContainerId;
-        } else if (typeof selectedContainerId === 'string' && selectedContainerId.trim() !== '') {
-          conteneurActif = appContainers.find(c => c.id === selectedContainerId);
-        }
-
-        if (!conteneurActif) {
-          const activeId = currentContainerId || (appContainers[0] ? appContainers[0].id : null);
-          conteneurActif = appContainers.find(c => c.id === activeId) || appContainers[0];
-        }
-
+        // 1. Recharger la liste complète depuis localStorage et récupérer le conteneur actif
+        const conteneurActif = resolveLatestContainerForPdf(selectedContainerId);
         if (!conteneurActif) {
           showToast("Veuillez d'abord sélectionner ou créer un conteneur.");
           return;
@@ -3399,8 +3438,8 @@
         const extraColsCount = (showPrixKilo ? 1 : 0) + (showMontantTotal ? 1 : 0) + (showAvances ? 1 : 0) + (showResteAPayer ? 1 : 0);
 
         const nomConteneur = conteneurActif.nom || conteneurActif.name || "COMACAM SUARL";
-        // IMPORTANT V4 : Utiliser TOUS les produits de l'array sans filtrage
-        const listeProduits = conteneurActif.listeProduits || conteneurActif.products || [];
+        // IMPORTANT V4 : Utiliser EXACTEMENT la liste de produits actuelle (sans filtrage ni liste fixe)
+        const listeProduits = getContainerProducts(conteneurActif);
         const periodInfo = computeContainerPeriod(conteneurActif);
         const teamStats = getContainerTeamStats(conteneurActif);
 
@@ -4102,7 +4141,7 @@
         const previewItems = [];
 
         containersList.forEach(c => {
-          const prods = c.listeProduits || c.products || [];
+          const prods = getContainerProducts(c);
           nbElements += prods.length;
           (Array.isArray(c.avances) ? c.avances : []).forEach(a => {
             totalAvances += parseFloat(a.montant) || 0;
@@ -4198,7 +4237,7 @@
         if (readBtn) {
           readBtn.onclick = function() {
             closeModal();
-            generateContainerPDF_V3(data);
+            generateContainerPDF_V3({ ...data, reportMode: 'partner_preview' });
           };
         }
 

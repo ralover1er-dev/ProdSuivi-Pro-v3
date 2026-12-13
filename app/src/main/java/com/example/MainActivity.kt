@@ -282,7 +282,7 @@ class MainActivity : ComponentActivity() {
                     ?: obj.optString("telephone", "")
                 isClosed = obj.optBoolean("closed", obj.optBoolean("cloture", false))
                 reportMode = obj.optString("reportMode", "global")
-                productsArray = obj.optJSONArray("listeProduits") ?: obj.optJSONArray("products")
+                productsArray = obj.optJSONArray("products") ?: obj.optJSONArray("listeProduits")
             } catch (e: Exception) {
                 Log.w("MainActivity", "Error parsing container json", e)
             }
@@ -313,6 +313,7 @@ class MainActivity : ComponentActivity() {
                 val pName = p.optString("nom").takeIf { it.isNotBlank() }
                     ?: p.optString("name", "Produit ${i + 1}")
                 val pMass = when {
+                    p.has("masse") -> p.optDouble("masse", 0.0)
                     p.has("mass") -> p.optDouble("mass", 0.0)
                     p.has("realise") -> p.optDouble("realise", 0.0)
                     p.has("poids") -> p.optDouble("poids", 0.0)
